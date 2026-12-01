@@ -12,6 +12,7 @@ mod env_ref;
 mod error;
 mod exit;
 mod hook;
+mod import;
 mod init;
 mod interaction;
 mod keys;

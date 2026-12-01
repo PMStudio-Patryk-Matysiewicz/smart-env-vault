@@ -5,8 +5,8 @@ use clap::error::{ContextKind, ContextValue, ErrorKind};
 use clap::{Args, Parser, Subcommand, ValueEnum};
 
 use crate::{
-    CliError, Context, EnvRef, Exit, Interaction, Shell, hook, init, lock, reserved, run, setup,
-    status, trust, variables,
+    CliError, Context, EnvRef, Exit, Interaction, Shell, hook, import, init, lock, reserved, run,
+    setup, status, trust, variables,
 };
 
 /// `smart-env` command line.
@@ -64,6 +64,12 @@ pub enum Command {
     Setup,
     /// Import `.env` files of the current project.
     Init,
+    /// Import one `.env` file into an existing environment (environment from
+    /// the file name unless `--env`).
+    Import {
+        /// The `.env` file.
+        file: std::path::PathBuf,
+    },
     /// Store a variable; the value comes from a prompt or `--stdin`, never an argument.
     Set {
         /// Variable name.
@@ -178,6 +184,7 @@ impl Command {
         match self {
             Self::Setup => "setup",
             Self::Init => "init",
+            Self::Import { .. } => "import",
             Self::Set { .. } => "set",
             Self::Ls => "ls",
             Self::Rm { .. } => "rm",
@@ -271,6 +278,7 @@ fn dispatch(
     match &cli.command {
         Command::Setup => setup::run(ctx, interaction, json, out),
         Command::Init => init::run(ctx, interaction, json, env, out),
+        Command::Import { file } => import::run(ctx, interaction, json, env, file, out),
         Command::Set {
             name,
             stdin,

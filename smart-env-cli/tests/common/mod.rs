@@ -349,9 +349,12 @@ impl Machine {
         std::fs::create_dir_all(&self.project).unwrap();
     }
 
-    /// Writes a file in the project directory.
+    /// Writes a file in the project directory, creating its parent
+    /// directories (`config/.env`).
     pub fn write(&self, name: &str, content: &str) {
-        std::fs::write(self.project.join(name), content).unwrap();
+        let path = self.project.join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, content).unwrap();
     }
 
     /// Reads a file of the project directory; `None` if it does not exist.

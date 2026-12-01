@@ -8,7 +8,7 @@ mod common;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use common::{Machine, Run, ScriptedTerminal, json, last4, printed, shown_key};
+use common::{Machine, Run, ScriptedTerminal, clean_env, json, last4, printed, shown_key};
 use smart_env_cli::{Exit, Shell};
 
 const ALL: [Shell; 3] = [Shell::Bash, Shell::Zsh, Shell::Fish];
@@ -44,6 +44,7 @@ fn installed(shell: Shell) -> bool {
 /// Runs `script` in `shell` without any startup files.
 fn run_shell(shell: Shell, script: &str) -> (String, String, Option<i32>) {
     let mut command = Command::new(program(shell));
+    clean_env(&mut command);
     match shell {
         Shell::Bash => command.args(["--norc", "--noprofile", "-c", script]),
         Shell::Zsh => command.args(["-f", "-c", script]),
@@ -585,7 +586,7 @@ fn binary_hook_script_works_in_bash_and_is_silent_without_setup() {
          false; _smart_env_hook; echo \"status=$?\"",
         Shell::Bash.quote(exe)
     );
-    let output = Command::new(program(Shell::Bash))
+    let output = clean_env(&mut Command::new(program(Shell::Bash)))
         .args(["--norc", "--noprofile", "-c", &script])
         .current_dir(home.path())
         .env("HOME", home.path())
@@ -1032,7 +1033,10 @@ fn sh_reading_the_profile_skips_the_hook_quietly() {
         Shell::Bash.quote(m.home.join(".profile").to_str().unwrap()),
     );
 
-    let output = Command::new("dash").args(["-c", &script]).output().unwrap();
+    let output = clean_env(&mut Command::new("dash"))
+        .args(["-c", &script])
+        .output()
+        .unwrap();
 
     assert_eq!(String::from_utf8_lossy(&output.stdout), "done 0\n");
     assert!(

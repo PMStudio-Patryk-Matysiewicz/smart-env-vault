@@ -7,7 +7,7 @@ use std::process::Command;
 
 use smart_env_cli::{Exit, Shell, Terminal, execute};
 
-use super::{Machine, ScriptedTerminal, printed};
+use super::{Machine, ScriptedTerminal, clean_env, printed};
 
 pub const ALL: [Shell; 3] = [Shell::Bash, Shell::Zsh, Shell::Fish];
 pub const PASSPHRASE: &str = "correct horse battery staple";
@@ -34,6 +34,7 @@ pub fn each_shell(test: impl Fn(Shell)) {
 
 pub fn run_shell(shell: Shell, script: &str) -> String {
     let mut command = Command::new(shell.name());
+    clean_env(&mut command);
     match shell {
         Shell::Bash => command.args(["--norc", "--noprofile", "-c", script]),
         Shell::Zsh => command.args(["-f", "-c", script]),

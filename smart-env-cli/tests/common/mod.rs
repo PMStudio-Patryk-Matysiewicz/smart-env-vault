@@ -428,6 +428,25 @@ pub fn error_code(run: &Run) -> String {
         .to_owned()
 }
 
+/// Variables a test shell inherits from `cargo test`: enough to find
+/// programs and handle Unicode. Nothing else, so variables exported by the
+/// developer's own shell (for example by the smart-env hook in this
+/// repository) cannot leak into what the tests check.
+const INHERITED: &[&str] = &[
+    "PATH", "HOME", "USER", "TMPDIR", "LANG", "LC_ALL", "LC_CTYPE",
+];
+
+/// Clears the environment of `command` except [`INHERITED`].
+pub fn clean_env(command: &mut Command) -> &mut Command {
+    command.env_clear();
+    for name in INHERITED {
+        if let Some(value) = std::env::var_os(name) {
+            command.env(name, value);
+        }
+    }
+    command
+}
+
 /// Runs git in `dir` with a fixed identity and no user/system config;
 /// panics on failure.
 pub fn git(dir: &Path, args: &[&str]) -> String {

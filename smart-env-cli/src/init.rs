@@ -6,8 +6,16 @@
 //! File mapping: `.env` → `dev`, `.env.<x>` → `x` (`development` → `dev`,
 //! `production` → `prod`); `*.local` files override their base file;
 //! templates (`.env.example`, `.sample`, `.template`, `.dist`) are skipped.
+//!
+//! Directory tree ([[Plany/init dla drzewa katalogów - Plan wdrożenia]]):
+//! subdirectories are searched too, except package and build directories,
+//! and not past a directory with its own `smart-env.toml` or `.git`. Each
+//! subdirectory with `.env` files is one yes / no question; the default is
+//! "no" when it (or a parent below the root) has a project marker. Equal
+//! values from several directories are imported once; different ones are
+//! asked about, or all kept with a directory prefix on the farther ones.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::io::{self, Write};
 use std::path::Path;
@@ -68,10 +76,17 @@ pub(crate) fn run(
     }
     let key = device_key(ctx)?;
 
-    let (sources, skipped) = discover(&dir)?;
-    let imports = sources
+    let tree = discover(&dir)?;
+    let parsed = tree
+        .groups
         .iter()
-        .map(|source| parse_source(&dir, source))
+        .map(|group| {
+            group
+                .sources
+                .iter()
+                .map(|source| parse_source(&dir, source))
+                .collect::<Result<Vec<_>, _>>()
+        })
         .collect::<Result<Vec<_>, _>>()?;
     let mut vault = Vault::open(data.vault_db())?;
     if vault.find_project(&project)?.is_some() {
@@ -79,8 +94,34 @@ pub(crate) fn run(
     }
 
     let mut report = Report::new(json, out);
-    if !sources.is_empty() {
-        report.listing(&project, &sources, &imports, &skipped);
+    if !tree.groups.is_empty() {
+        let rows: Vec<(String, &str, usize)> = tree
+            .groups
+            .iter()
+            .zip(&parsed)
+            .flat_map(|(group, imports)| group.sources.iter().zip(imports))
+            .map(|(source, import)| {
+                (
+                    source.files.join(" + "),
+                    source.environment.as_str(),
+                    import.entries.len(),
+                )
+            })
+            .collect();
+        report.listing(&project, &rows, &tree.skipped);
+    }
+    let mut not_imported: Vec<(String, &'static str)> = Vec::new();
+    for boundary in &tree.boundaries {
+        report.line(&boundary.text());
+        not_imported.push((boundary.dir.clone(), boundary.kind.code()));
+    }
+
+    // Top level: one question, "no" ends init as before.
+    let top_level = tree
+        .groups
+        .first()
+        .is_some_and(|group| group.dir.is_empty());
+    if top_level {
         let import =
             interaction.confirm("import .env files", || ask_yes(ctx, "? Import? [Y/n] "))?;
         if !import {
@@ -90,20 +131,72 @@ pub(crate) fn run(
         }
     }
 
+    // Subdirectories: one question each, the default from project markers.
+    let mut accepted = Vec::with_capacity(tree.groups.len());
+    for group in &tree.groups {
+        if group.dir.is_empty() {
+            accepted.push(true);
+            continue;
+        }
+        let default = group.marker.is_none();
+        let question = format!(
+            "? Import {} into {project}? {} ",
+            group.files().join(", "),
+            if default { "[Y/n]" } else { "[y/N]" }
+        );
+        let yes = match interaction {
+            Interaction::Interactive => ask_default(ctx, &question, default),
+            Interaction::AssumeYes => default,
+            Interaction::NonInteractive => {
+                return Err(CliError::confirmation_required("import .env files"));
+            }
+        };
+        accepted.push(yes);
+        if !yes {
+            let reason = if interaction == Interaction::AssumeYes {
+                "separate_project"
+            } else {
+                "declined"
+            };
+            not_imported.push((group.dir.clone(), reason));
+            report.line(&match &group.marker {
+                Some(marker) => format!(
+                    "! {} was not imported. It looks like a separate project: run smart-env init in {marker}",
+                    group.dir
+                ),
+                None => format!(
+                    "! {} was not imported. If it is a separate project: run smart-env init in {}",
+                    group.dir, group.dir
+                ),
+            });
+        }
+    }
+    not_imported.sort();
+
+    let merged = merge(
+        ctx,
+        interaction,
+        &mut report,
+        &tree.groups,
+        parsed,
+        &accepted,
+    )?;
+
     // One transaction: the project, every environment and every value.
-    let mut environments: Vec<NewEnvironment<'_>> = sources
+    let mut environments: Vec<NewEnvironment<'_>> = merged
+        .environments
         .iter()
-        .zip(&imports)
-        .map(|(source, import)| NewEnvironment {
-            name: &source.environment,
-            kind: source.kind,
-            entries: &import.entries,
+        .map(|merged| NewEnvironment {
+            name: &merged.name,
+            kind: kind_of(&merged.name),
+            entries: &merged.entries,
         })
         .collect();
-    if !sources
+    let has_default = merged
+        .environments
         .iter()
-        .any(|source| source.environment == default_env)
-    {
+        .any(|merged| merged.name == default_env);
+    if !has_default {
         environments.push(NewEnvironment {
             name: &default_env,
             kind: kind_of(&default_env),
@@ -111,14 +204,23 @@ pub(crate) fn run(
         });
     }
     let (project_id, ids) = vault.import_project(&project, &environments)?;
-    for (id, import) in ids.iter().zip(&imports) {
-        verify(&vault.read_all(*id, &key)?, &import.entries)?;
+    for (id, merged) in ids.iter().zip(&merged.environments) {
+        verify(&vault.read_all(*id, &key)?, &merged.entries)?;
     }
 
-    let total: usize = imports.iter().map(|import| import.entries.len()).sum();
-    if sources.is_empty() {
+    let total: usize = merged
+        .environments
+        .iter()
+        .map(|merged| merged.entries.len())
+        .sum();
+    if merged.environments.is_empty() {
+        let why = if tree.groups.is_empty() {
+            "found"
+        } else {
+            "imported"
+        };
         report.line(&format!(
-            "✓ Created {project}/{default_env} (no .env files found)"
+            "✓ Created {project}/{default_env} (no .env files {why})"
         ));
     } else {
         report.line(&format!(
@@ -138,9 +240,10 @@ pub(crate) fn run(
         }
     }
 
-    let files: Vec<String> = sources
+    let files: Vec<String> = merged
+        .environments
         .iter()
-        .flat_map(|source| source.files.iter().cloned())
+        .flat_map(|merged| merged.files.iter().cloned())
         .collect();
     let repository = is_repository(&dir);
     let added = add_to_gitignore(&dir, &files, repository)?;
@@ -169,9 +272,10 @@ pub(crate) fn run(
         }
     }
 
-    let reserved: BTreeSet<String> = imports
+    let reserved: BTreeSet<String> = merged
+        .environments
         .iter()
-        .flat_map(|import| import.entries.iter())
+        .flat_map(|merged| merged.entries.iter())
         .map(|(name, _)| name.to_string())
         .filter(|name| is_reserved(name))
         .collect();
@@ -187,11 +291,7 @@ pub(crate) fn run(
             reserved.join(", ")
         ));
     }
-    let warnings: Vec<String> = imports
-        .iter()
-        .flat_map(|import| import.warnings.iter().cloned())
-        .collect();
-    for warning in &warnings {
+    for warning in &merged.warnings {
         report.line(&format!("! {warning}"));
     }
 
@@ -224,21 +324,18 @@ pub(crate) fn run(
     }
     report.line("Next: smart-env run -- <your command>");
 
-    let mut listed: Vec<serde_json::Value> = sources
+    let mut listed: Vec<serde_json::Value> = merged
+        .environments
         .iter()
-        .zip(&imports)
-        .map(|(source, import)| {
+        .map(|merged| {
             json!({
-                "name": source.environment,
-                "files": source.files,
-                "variables": import.entries.len(),
+                "name": merged.name,
+                "files": merged.files,
+                "variables": merged.entries.len(),
             })
         })
         .collect();
-    if !sources
-        .iter()
-        .any(|source| source.environment == default_env)
-    {
+    if !has_default {
         listed.push(json!({ "name": default_env, "files": [], "variables": 0 }));
     }
     report.finish_json(json!({
@@ -246,9 +343,22 @@ pub(crate) fn run(
         "project": project,
         "project_id": project_id.to_string(),
         "environments": listed,
-        "skipped": skipped
+        "skipped": tree.skipped
             .iter()
             .map(|skip| json!({ "file": skip.file, "reason": skip.reason.code() }))
+            .collect::<Vec<_>>(),
+        "not_imported": not_imported
+            .iter()
+            .map(|(directory, reason)| json!({ "directory": directory, "reason": reason }))
+            .collect::<Vec<_>>(),
+        "renamed": merged.renamed
+            .iter()
+            .map(|renamed| json!({
+                "file": renamed.file,
+                "environment": renamed.environment,
+                "from": renamed.from,
+                "to": renamed.to,
+            }))
             .collect::<Vec<_>>(),
         "gitignore": added,
         "git_history": history
@@ -260,7 +370,7 @@ pub(crate) fn run(
             }))
             .collect::<Vec<_>>(),
         "reserved": reserved,
-        "warnings": warnings,
+        "warnings": merged.warnings,
         "deleted": deleted,
     }));
     Ok(Exit::Success)
@@ -268,10 +378,37 @@ pub(crate) fn run(
 
 // --- discovery ---
 
-/// One environment and its files, base first (later files override).
+/// Directories never searched: packages, build output, caches.
+const EXCLUDED: &[&str] = &[
+    ".git",
+    "node_modules",
+    "vendor",
+    "target",
+    "dist",
+    "build",
+    "__pycache__",
+    ".venv",
+    "venv",
+    "site-packages",
+    ".tox",
+];
+
+/// Files that mark a directory as a separate project.
+const MARKERS: &[&str] = &[
+    "package.json",
+    "pyproject.toml",
+    "setup.py",
+    "go.mod",
+    "Cargo.toml",
+    "manage.py",
+    "composer.json",
+    "Gemfile",
+];
+
+/// One environment and its files (paths relative to the project root),
+/// base first (later files override).
 struct Source {
     environment: String,
-    kind: EnvKind,
     files: Vec<String>,
 }
 
@@ -301,25 +438,200 @@ impl SkipReason {
     }
 }
 
-/// `.env` files of `dir`, grouped by environment in display order.
-fn discover(dir: &Path) -> Result<(Vec<Source>, Vec<Skipped>), CliError> {
-    let entries = fs::read_dir(dir).map_err(|_| directory_unreadable())?;
+/// The `.env` files of one directory.
+struct Group {
+    /// Relative to the project root, `/`-separated; empty for the root.
+    dir: String,
+    /// The directory (this one or a parent below the root) with a project
+    /// marker, if any.
+    marker: Option<String>,
+    /// Environments in display order.
+    sources: Vec<Source>,
+}
+
+impl Group {
+    fn files(&self) -> Vec<&str> {
+        self.sources
+            .iter()
+            .flat_map(|source| source.files.iter().map(String::as_str))
+            .collect()
+    }
+}
+
+/// A directory that is already a project or a repository of its own.
+struct Boundary {
+    dir: String,
+    kind: BoundaryKind,
+}
+
+enum BoundaryKind {
+    ProjectFile,
+    Repository,
+}
+
+impl BoundaryKind {
+    fn code(&self) -> &'static str {
+        match self {
+            Self::ProjectFile => "project_file",
+            Self::Repository => "repository",
+        }
+    }
+}
+
+impl Boundary {
+    fn text(&self) -> String {
+        let dir = &self.dir;
+        match self.kind {
+            BoundaryKind::ProjectFile => {
+                format!("! {dir} has its own {FILE_NAME}, its .env files were not imported")
+            }
+            BoundaryKind::Repository => format!(
+                "! {dir} is a separate git repository. If it is a separate project: run smart-env init in {dir}"
+            ),
+        }
+    }
+}
+
+/// What a project tree holds: groups (root first, then by depth and path),
+/// skipped files and boundaries with `.env` files.
+struct Tree {
+    groups: Vec<Group>,
+    skipped: Vec<Skipped>,
+    boundaries: Vec<Boundary>,
+}
+
+/// Entries of one directory: file names (symlinks to files included) and
+/// real subdirectories (symlinks to directories are not followed).
+struct Listing {
+    files: Vec<String>,
+    dirs: Vec<String>,
+}
+
+fn scan(dir: &Path) -> io::Result<Listing> {
+    let mut listing = Listing {
+        files: Vec::new(),
+        dirs: Vec::new(),
+    };
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        let Ok(name) = entry.file_name().into_string() else {
+            continue;
+        };
+        let Ok(kind) = entry.file_type() else {
+            continue;
+        };
+        if kind.is_dir() {
+            listing.dirs.push(name);
+        } else if kind.is_file() || (kind.is_symlink() && entry.path().is_file()) {
+            listing.files.push(name);
+        }
+    }
+    listing.dirs.sort();
+    Ok(listing)
+}
+
+/// `.env` files under `root`, without excluded directories and without
+/// going into boundaries. Unreadable subdirectories are skipped.
+fn discover(root: &Path) -> Result<Tree, CliError> {
+    let listing = scan(root).map_err(|_| directory_unreadable())?;
+    let mut tree = Tree {
+        groups: Vec::new(),
+        skipped: Vec::new(),
+        boundaries: Vec::new(),
+    };
+    walk(root, "", None, listing, &mut tree);
+    tree.groups
+        .sort_by(|a, b| (depth(&a.dir), &a.dir).cmp(&(depth(&b.dir), &b.dir)));
+    tree.skipped.sort_by(|a, b| a.file.cmp(&b.file));
+    tree.boundaries.sort_by(|a, b| a.dir.cmp(&b.dir));
+    Ok(tree)
+}
+
+fn walk(root: &Path, rel: &str, marker: Option<&str>, listing: Listing, tree: &mut Tree) {
+    let (sources, skipped) = group_files(rel, &listing.files);
+    tree.skipped.extend(skipped);
+    if !sources.is_empty() {
+        tree.groups.push(Group {
+            dir: rel.to_owned(),
+            marker: marker.map(str::to_owned),
+            sources,
+        });
+    }
+    for name in listing.dirs {
+        if EXCLUDED.contains(&name.as_str()) {
+            continue;
+        }
+        let child_rel = join(rel, &name);
+        let path = root.join(&child_rel);
+        let Ok(child) = scan(&path) else {
+            continue;
+        };
+        let boundary = if child.files.iter().any(|file| file == FILE_NAME) {
+            Some(BoundaryKind::ProjectFile)
+        } else if fs::symlink_metadata(path.join(".git")).is_ok() {
+            Some(BoundaryKind::Repository)
+        } else {
+            None
+        };
+        if let Some(kind) = boundary {
+            let has_env_files = child
+                .files
+                .iter()
+                .any(|file| matches!(classify(file), Class::Layer { .. }));
+            if has_env_files {
+                tree.boundaries.push(Boundary {
+                    dir: child_rel,
+                    kind,
+                });
+            }
+            continue;
+        }
+        let child_marker = match marker {
+            Some(marker) => Some(marker.to_owned()),
+            None => child
+                .files
+                .iter()
+                .any(|file| MARKERS.contains(&file.as_str()))
+                .then(|| child_rel.clone()),
+        };
+        walk(root, &child_rel, child_marker.as_deref(), child, tree);
+    }
+}
+
+fn join(dir: &str, name: &str) -> String {
+    if dir.is_empty() {
+        name.to_owned()
+    } else {
+        format!("{dir}/{name}")
+    }
+}
+
+fn depth(dir: &str) -> usize {
+    if dir.is_empty() {
+        0
+    } else {
+        dir.split('/').count()
+    }
+}
+
+/// `.env` files of one directory (`files` are names in `dir`), grouped by
+/// environment in display order.
+fn group_files(dir: &str, files: &[String]) -> (Vec<Source>, Vec<Skipped>) {
     // environment → (rank, file)
     let mut groups: BTreeMap<String, Vec<(u8, String)>> = BTreeMap::new();
     let mut skipped = Vec::new();
-    for entry in entries {
-        let entry = entry.map_err(|_| directory_unreadable())?;
-        let Ok(file) = entry.file_name().into_string() else {
-            continue;
-        };
-        if !entry.path().is_file() {
-            continue;
-        }
-        match classify(&file) {
+    for file in files {
+        match classify(file) {
             Class::Ignored => {}
-            Class::Skipped(reason) => skipped.push(Skipped { file, reason }),
+            Class::Skipped(reason) => skipped.push(Skipped {
+                file: join(dir, file),
+                reason,
+            }),
             Class::Layer { environment, rank } => {
-                groups.entry(environment).or_default().push((rank, file));
+                groups
+                    .entry(environment)
+                    .or_default()
+                    .push((rank, join(dir, file)));
             }
         }
     }
@@ -329,7 +641,6 @@ fn discover(dir: &Path) -> Result<(Vec<Source>, Vec<Skipped>), CliError> {
         .map(|(environment, mut layers)| {
             layers.sort();
             Source {
-                kind: kind_of(&environment),
                 files: layers.into_iter().map(|(_, file)| file).collect(),
                 environment,
             }
@@ -339,8 +650,7 @@ fn discover(dir: &Path) -> Result<(Vec<Source>, Vec<Skipped>), CliError> {
         (display_rank(&a.environment), &a.environment)
             .cmp(&(display_rank(&b.environment), &b.environment))
     });
-    skipped.sort_by(|a, b| a.file.cmp(&b.file));
-    Ok((sources, skipped))
+    (sources, skipped)
 }
 
 enum Class {
@@ -351,6 +661,15 @@ enum Class {
         environment: String,
         rank: u8,
     },
+}
+
+/// The environment a `.env` file name maps to (`.env` → `dev`,
+/// `.env.production` → `prod`); `None` for templates and other names.
+pub(crate) fn environment_of(file: &str) -> Option<String> {
+    match classify(file) {
+        Class::Layer { environment, .. } => Some(environment),
+        Class::Ignored | Class::Skipped(_) => None,
+    }
 }
 
 /// Framework order: `.env` < `.env.<x>` < `.env.local` < `.env.<x>.local`
@@ -418,37 +737,278 @@ fn display_rank(environment: &str) -> u8 {
 
 // --- parsing ---
 
-/// Variables of one environment after applying its layers, in first-seen
-/// order, plus parser warnings with file names.
+/// Variables of one environment of one directory after applying its
+/// layers, in first-seen order, each with the file its value comes from,
+/// plus parser warnings with file names.
 struct Import {
-    entries: Vec<(VarName, SecretValue)>,
+    entries: Vec<(VarName, SecretValue, String)>,
     warnings: Vec<String>,
 }
 
 fn parse_source(dir: &Path, source: &Source) -> Result<Import, CliError> {
-    let mut entries: Vec<(VarName, SecretValue)> = Vec::new();
+    let mut entries: Vec<(VarName, SecretValue, String)> = Vec::new();
     let mut positions: HashMap<VarName, usize> = HashMap::new();
     let mut warnings = Vec::new();
     for file in &source.files {
         let bytes =
             Zeroizing::new(fs::read(dir.join(file)).map_err(|_| env_file_unreadable(file))?);
         let parsed = Dotenv::parse(&bytes).map_err(|error| env_file_invalid(file, &error))?;
-        warnings.extend(parsed.warnings.iter().map(|warning| match warning {
-            DotenvWarning::Interpolation { name, line } => format!(
-                "{file} line {line}: {name} contains ${{…}} or $NAME, kept literally (smart-env does not substitute)"
-            ),
-        }));
+        warnings.extend(
+            parsed
+                .warnings
+                .iter()
+                .map(|warning| warning_text(file, warning)),
+        );
         for entry in parsed.entries {
             match positions.get(&entry.name) {
-                Some(&index) => entries[index].1 = entry.value,
+                Some(&index) => {
+                    entries[index].1 = entry.value;
+                    entries[index].2.clone_from(file);
+                }
                 None => {
                     positions.insert(entry.name.clone(), entries.len());
-                    entries.push((entry.name, entry.value));
+                    entries.push((entry.name, entry.value, file.clone()));
                 }
             }
         }
     }
     Ok(Import { entries, warnings })
+}
+
+/// A parser warning with the file name, shared with `import`.
+pub(crate) fn warning_text(file: &str, warning: &DotenvWarning) -> String {
+    match warning {
+        DotenvWarning::Interpolation { name, line } => format!(
+            "{file} line {line}: {name} contains ${{…}} or $NAME, kept literally (smart-env does not substitute)"
+        ),
+    }
+}
+
+// --- merging directories ---
+
+/// One environment after merging every accepted directory.
+struct Merged {
+    name: String,
+    /// Files of every accepted directory, in directory order.
+    files: Vec<String>,
+    entries: Vec<(VarName, SecretValue)>,
+}
+
+struct Renamed {
+    file: String,
+    environment: String,
+    from: String,
+    to: String,
+}
+
+struct Merge {
+    environments: Vec<Merged>,
+    renamed: Vec<Renamed>,
+    warnings: Vec<String>,
+}
+
+/// One distinct value of a name and where it comes from.
+struct Candidate {
+    dir: String,
+    label: String,
+    value: SecretValue,
+}
+
+/// Merges accepted directories per environment. Equal values are imported
+/// once; different values are asked about (interactive) or all kept, the
+/// nearest under its name and the others with a directory prefix.
+fn merge(
+    ctx: &mut Context<'_>,
+    interaction: Interaction,
+    report: &mut Report<'_>,
+    groups: &[Group],
+    parsed: Vec<Vec<Import>>,
+    accepted: &[bool],
+) -> Result<Merge, CliError> {
+    struct Building {
+        name: String,
+        files: Vec<String>,
+        vars: Vec<(VarName, Vec<Candidate>)>,
+        positions: HashMap<VarName, usize>,
+    }
+
+    let mut building: Vec<Building> = Vec::new();
+    let mut warnings = Vec::new();
+    for ((group, imports), &accepted) in groups.iter().zip(parsed).zip(accepted) {
+        if !accepted {
+            continue;
+        }
+        for (source, import) in group.sources.iter().zip(imports) {
+            let index = match building
+                .iter()
+                .position(|env| env.name == source.environment)
+            {
+                Some(index) => index,
+                None => {
+                    building.push(Building {
+                        name: source.environment.clone(),
+                        files: Vec::new(),
+                        vars: Vec::new(),
+                        positions: HashMap::new(),
+                    });
+                    building.len() - 1
+                }
+            };
+            let env = &mut building[index];
+            env.files.extend(source.files.iter().cloned());
+            warnings.extend(import.warnings);
+            for (name, value, label) in import.entries {
+                let candidate = Candidate {
+                    dir: group.dir.clone(),
+                    label,
+                    value,
+                };
+                match env.positions.get(&name) {
+                    Some(&position) => {
+                        let candidates = &mut env.vars[position].1;
+                        let known = candidates
+                            .iter()
+                            .any(|known| known.value.expose() == candidate.value.expose());
+                        if !known {
+                            candidates.push(candidate);
+                        }
+                    }
+                    None => {
+                        env.positions.insert(name.clone(), env.vars.len());
+                        env.vars.push((name, vec![candidate]));
+                    }
+                }
+            }
+        }
+    }
+    building
+        .sort_by(|a, b| (display_rank(&a.name), &a.name).cmp(&(display_rank(&b.name), &b.name)));
+
+    let mut warned = false;
+    let mut renamed = Vec::new();
+    let mut environments = Vec::with_capacity(building.len());
+    for env in building {
+        let mut taken: HashSet<String> =
+            env.vars.iter().map(|(name, _)| name.to_string()).collect();
+        let mut entries = Vec::with_capacity(env.vars.len());
+        for (name, candidates) in env.vars {
+            if candidates.len() == 1 {
+                entries.extend(candidates.into_iter().map(|c| (name.clone(), c.value)));
+                continue;
+            }
+            let choice = if interaction == Interaction::Interactive {
+                if !warned {
+                    report.line(
+                        "! Keeping one value drops the others from the import; their files are still offered for deletion",
+                    );
+                    warned = true;
+                }
+                ask_choice(
+                    ctx,
+                    &collision_question(&name, &candidates),
+                    candidates.len(),
+                )
+            } else {
+                None
+            };
+            let mut candidates = candidates.into_iter();
+            if let Some(index) = choice {
+                if let Some(kept) = candidates.nth(index) {
+                    entries.push((name, kept.value));
+                }
+                continue;
+            }
+            let Some(nearest) = candidates.next() else {
+                continue;
+            };
+            let nearest_label = nearest.label;
+            entries.push((name.clone(), nearest.value));
+            for other in candidates {
+                let to = free_name(&prefix(&other.dir), &name, &mut taken)?;
+                report.line(&format!(
+                    "! {}: {name} saved as {to} (same name, other value in {nearest_label})",
+                    other.label
+                ));
+                renamed.push(Renamed {
+                    file: other.label,
+                    environment: env.name.clone(),
+                    from: name.to_string(),
+                    to: to.to_string(),
+                });
+                entries.push((to, other.value));
+            }
+        }
+        environments.push(Merged {
+            name: env.name,
+            files: env.files,
+            entries,
+        });
+    }
+    Ok(Merge {
+        environments,
+        renamed,
+        warnings,
+    })
+}
+
+/// `? A differs in .env and config/.env. Keep [1] .env, [2] config/.env, [b] both: `
+fn collision_question(name: &VarName, candidates: &[Candidate]) -> String {
+    let labels: Vec<&str> = candidates.iter().map(|c| c.label.as_str()).collect();
+    let listed = match labels.split_last() {
+        Some((last, rest)) if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
+        _ => labels.join(""),
+    };
+    let mut options: Vec<String> = labels
+        .iter()
+        .enumerate()
+        .map(|(i, label)| format!("[{}] {label}", i + 1))
+        .collect();
+    options.push(if labels.len() == 2 {
+        "[b] both".to_owned()
+    } else {
+        "[a] all".to_owned()
+    });
+    format!(
+        "? {name} differs in {listed}. Keep {}: ",
+        options.join(", ")
+    )
+}
+
+/// `config` → `CONFIG`, `docker/dev` → `DOCKER_DEV`, `my-app.v2` →
+/// `MY_APP_V2`, `2fa` → `_2FA`.
+fn prefix(dir: &str) -> String {
+    let mut prefix: String = dir
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() {
+                c.to_ascii_uppercase()
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    if prefix.starts_with(|c: char| c.is_ascii_digit()) {
+        prefix.insert(0, '_');
+    }
+    prefix
+}
+
+/// `<prefix>_<name>`, then `_2`, `_3`… while the name is taken.
+fn free_name(
+    prefix: &str,
+    name: &VarName,
+    taken: &mut HashSet<String>,
+) -> Result<VarName, CliError> {
+    let base = format!("{prefix}_{name}");
+    let mut candidate = base.clone();
+    let mut n = 2;
+    while taken.contains(&candidate) {
+        candidate = format!("{base}_{n}");
+        n += 1;
+    }
+    let renamed = VarName::parse(&candidate).map_err(|_| renamed_name_invalid(name))?;
+    taken.insert(candidate);
+    Ok(renamed)
 }
 
 /// Every imported name with exactly its value, nothing more.
@@ -599,6 +1159,30 @@ fn git_history(dir: &Path, files: &[String]) -> Vec<History> {
 
 // --- interaction and output ---
 
+/// `[Y/n]` or `[y/N]`: an empty or unknown answer is `default`, `y` / `yes`
+/// is yes, `n` / `no` is no; a closed terminal is no.
+fn ask_default(ctx: &mut Context<'_>, question: &str, default: bool) -> bool {
+    let Some(terminal) = ctx.terminal.as_deref_mut() else {
+        return false;
+    };
+    terminal
+        .ask(question)
+        .is_ok_and(|answer| match answer.trim().to_ascii_lowercase().as_str() {
+            "y" | "yes" => true,
+            "n" | "no" => false,
+            _ => default,
+        })
+}
+
+/// `[1]`…`[n]` picks one value (0-based index); anything else, or a closed
+/// terminal, keeps all of them.
+fn ask_choice(ctx: &mut Context<'_>, question: &str, n: usize) -> Option<usize> {
+    let terminal = ctx.terminal.as_deref_mut()?;
+    let answer = terminal.ask(question).ok()?;
+    let choice: usize = answer.trim().parse().ok()?;
+    (1..=n).contains(&choice).then(|| choice - 1)
+}
+
 /// `[Y/n]`: an empty answer, `y` or `yes` is yes; a closed terminal is no.
 pub(crate) fn ask_yes(ctx: &mut Context<'_>, question: &str) -> bool {
     let Some(terminal) = ctx.terminal.as_deref_mut() else {
@@ -635,29 +1219,19 @@ impl<'a> Report<'a> {
         }
     }
 
-    fn listing(
-        &mut self,
-        project: &str,
-        sources: &[Source],
-        imports: &[Import],
-        skipped: &[Skipped],
-    ) {
-        let labels: Vec<String> = sources
+    /// `rows`: (files, environment, variable count) per source.
+    fn listing(&mut self, project: &str, rows: &[(String, &str, usize)], skipped: &[Skipped]) {
+        let width = rows
             .iter()
-            .map(|source| source.files.join(" + "))
-            .collect();
-        let width = labels
-            .iter()
-            .map(String::len)
+            .map(|(label, _, _)| label.len())
             .chain(skipped.iter().map(|skip| skip.file.len()))
             .max()
             .unwrap_or(0);
         self.line("Found files:");
-        for ((label, source), import) in labels.iter().zip(sources).zip(imports) {
+        for (label, environment, variables) in rows {
             self.line(&format!(
-                "  {label:<width$} → {project}/{} ({})",
-                source.environment,
-                count(import.entries.len(), "variable")
+                "  {label:<width$} → {project}/{environment} ({})",
+                count(*variables, "variable")
             ));
         }
         for skip in skipped {
@@ -740,6 +1314,15 @@ fn env_file_invalid(file: &str, error: &crate::DotenvError) -> CliError {
         format!("{file}: {error}"),
     )
     .with_hint(format!("Fix {file} and run: smart-env init"))
+}
+
+fn renamed_name_invalid(name: &VarName) -> CliError {
+    CliError::new(
+        "renamed_name_invalid",
+        Exit::Failure,
+        format!("{name} differs between directories and its prefixed name is not a valid name (too long)."),
+    )
+    .with_hint("Rename it in one of the files and run: smart-env init")
 }
 
 fn import_verification_failed() -> CliError {

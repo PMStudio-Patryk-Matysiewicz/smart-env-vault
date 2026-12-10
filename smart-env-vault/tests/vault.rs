@@ -1620,17 +1620,20 @@ fn environments_lists_names_and_kinds_sorted_by_name() {
             EnvironmentInfo {
                 id: envs[1],
                 name: "dev".into(),
-                kind: EnvKind::Dev
+                kind: EnvKind::Dev,
+                protected: false
             },
             EnvironmentInfo {
                 id: envs[0],
                 name: "prod".into(),
-                kind: EnvKind::Prod
+                kind: EnvKind::Prod,
+                protected: true
             },
             EnvironmentInfo {
                 id: envs[2],
                 name: "qa".into(),
-                kind: EnvKind::Custom
+                kind: EnvKind::Custom,
+                protected: false
             },
         ]
     );
@@ -1653,7 +1656,8 @@ fn environments_lists_existing_project() {
         vec![EnvironmentInfo {
             id: f.env,
             name: "dev".into(),
-            kind: EnvKind::Dev
+            kind: EnvKind::Dev,
+            protected: false
         }]
     );
 }

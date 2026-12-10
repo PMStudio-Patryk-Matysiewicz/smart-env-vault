@@ -55,6 +55,10 @@ pub enum VaultError {
     /// An environment with this name already exists in the project.
     #[error("environment name already taken")]
     EnvironmentNameTaken,
+    /// A project or environment name breaks the rules of F03: 1 to 64
+    /// characters `[A-Za-z0-9._-]`, starting with a letter or a digit.
+    #[error("invalid project or environment name")]
+    InvalidName,
     /// A secret with this name already exists in the environment (a removed
     /// one too, until purged).
     #[error("secret name already taken")]
@@ -171,6 +175,18 @@ pub struct EnvironmentInfo {
     pub name: String,
     /// Classification (F03).
     pub kind: EnvKind,
+    /// Never loaded by the shell hook; other commands ask first (F03).
+    /// New environments of kind [`EnvKind::Prod`] start protected.
+    pub protected: bool,
+}
+
+/// A project of the vault, as listed by [`Vault::projects`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProjectInfo {
+    /// Stable id.
+    pub id: ProjectId,
+    /// Current name.
+    pub name: String,
 }
 
 /// Who a [`Recipient`] is. Stored as data (ADR-001).
@@ -539,10 +555,12 @@ impl Vault {
         self.id
     }
 
-    /// Creates a project. Name validation rules come with F03.
+    /// Creates a project.
     ///
     /// # Errors
-    /// [`VaultError::ProjectNameTaken`] if a project with this name already exists.
+    /// [`VaultError::InvalidName`] for a name against the rules of F03,
+    /// [`VaultError::ProjectNameTaken`] if a project with this name already
+    /// exists (also when it differs only in case).
     pub fn create_project(&mut self, name: &str) -> Result<ProjectId, VaultError> {
         let id = ProjectId::new();
         self.conn
@@ -644,7 +662,8 @@ impl Vault {
             .optional()?
             .ok_or(VaultError::ProjectNotFound)?;
         let mut statement = self.conn.prepare(
-            "SELECT id, name, kind FROM environments WHERE project_id = ?1 ORDER BY name",
+            "SELECT id, name, kind, protected FROM environments
+              WHERE project_id = ?1 ORDER BY name",
         )?;
         let environments = statement
             .query_map([project], |row| {
@@ -652,6 +671,7 @@ impl Vault {
                     id: row.get(0)?,
                     name: row.get(1)?,
                     kind: EnvKind::from_db(&row.get::<_, String>(2)?),
+                    protected: row.get(3)?,
                 })
             })?
             .collect::<Result<Vec<_>, _>>()?;
@@ -671,6 +691,36 @@ impl Vault {
             )
             .optional()?
             .ok_or(VaultError::ProjectNotFound)
+    }
+
+    /// Projects of the vault, sorted by name.
+    ///
+    /// # Errors
+    /// Storage errors.
+    pub fn projects(&self) -> Result<Vec<ProjectInfo>, VaultError> {
+        todo!("F03: list projects")
+    }
+
+    /// Renames a project. Only the label changes: its id, the ids of its
+    /// environments and secrets, and so every [`Aad`] and ciphertext, stay
+    /// as they are.
+    ///
+    /// # Errors
+    /// [`VaultError::ProjectNotFound`], [`VaultError::InvalidName`],
+    /// [`VaultError::ProjectNameTaken`] (also when it differs only in case).
+    pub fn rename_project(&mut self, project: ProjectId, name: &str) -> Result<(), VaultError> {
+        let _ = (project, name);
+        todo!("F03: rename a project")
+    }
+
+    /// Deletes a project with all its environments, their DEKs, wraps,
+    /// secrets, history and events, in one transaction. Cannot be undone.
+    ///
+    /// # Errors
+    /// [`VaultError::ProjectNotFound`]; nothing is deleted on error.
+    pub fn remove_project(&mut self, project: ProjectId) -> Result<(), VaultError> {
+        let _ = project;
+        todo!("F03: cascade delete of a project")
     }
 
     /// Id of the project with this name, `None` if there is none.
@@ -949,6 +999,37 @@ impl Vault {
         }
         tx.commit()?;
         Ok(id)
+    }
+
+    /// Renames an environment. Only the label changes: ids, ciphertexts,
+    /// [`Aad`], history and [`revision`](Vault::revision) stay as they are.
+    ///
+    /// # Errors
+    /// [`VaultError::EnvironmentNotFound`], [`VaultError::InvalidName`],
+    /// [`VaultError::EnvironmentNameTaken`] (also when it differs only in
+    /// case from another environment of the project).
+    pub fn rename_environment(&mut self, env: EnvironmentId, name: &str) -> Result<(), VaultError> {
+        let _ = (env, name);
+        todo!("F03: rename an environment")
+    }
+
+    /// Deletes an environment with its DEKs, wraps, secrets, history and
+    /// events, in one transaction. Cannot be undone.
+    ///
+    /// # Errors
+    /// [`VaultError::EnvironmentNotFound`]; nothing is deleted on error.
+    pub fn remove_environment(&mut self, env: EnvironmentId) -> Result<(), VaultError> {
+        let _ = env;
+        todo!("F03: cascade delete of an environment")
+    }
+
+    /// Marks an environment protected or not (F03).
+    ///
+    /// # Errors
+    /// [`VaultError::EnvironmentNotFound`].
+    pub fn set_protected(&mut self, env: EnvironmentId, protected: bool) -> Result<(), VaultError> {
+        let _ = (env, protected);
+        todo!("F03: protect / unprotect an environment")
     }
 
     /// Saves a secret: creates it or overwrites its value.

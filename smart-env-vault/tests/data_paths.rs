@@ -314,3 +314,134 @@ fn state_schema_3_is_upgraded_keeping_var_consent() {
     assert!(state.auto_activate().unwrap());
     state.set_auto_activate(false).unwrap();
 }
+
+// --- state: environment chosen with `use` (F03) ---
+
+#[test]
+fn the_chosen_environment_is_stored_per_directory_and_project() {
+    let temp = TempDir::new().unwrap();
+    let paths = DataPaths::from_root(temp.path().join("smart-env"));
+    let state = paths.state().unwrap();
+    let (payments, billing) = (ProjectId::new(), ProjectId::new());
+    let (staging, billing_qa) = (EnvironmentId::new(), EnvironmentId::new());
+    let here = Path::new("/code/payments");
+    let there = Path::new("/code/billing");
+
+    assert_eq!(state.chosen_environment(here, payments).unwrap(), None);
+    state
+        .set_chosen_environment(here, payments, staging)
+        .unwrap();
+    state
+        .set_chosen_environment(there, billing, billing_qa)
+        .unwrap();
+
+    let state = paths.state().unwrap();
+    assert_eq!(
+        state.chosen_environment(here, payments).unwrap(),
+        Some(staging)
+    );
+    assert_eq!(
+        state.chosen_environment(there, billing).unwrap(),
+        Some(billing_qa)
+    );
+    assert_eq!(
+        state
+            .chosen_environment(Path::new("/code/payments/src"), payments)
+            .unwrap(),
+        None,
+        "keyed by the exact project directory"
+    );
+}
+
+#[test]
+fn a_choice_made_for_another_project_does_not_count() {
+    let temp = TempDir::new().unwrap();
+    let state = DataPaths::from_root(temp.path().join("smart-env"))
+        .state()
+        .unwrap();
+    let here = Path::new("/code/payments");
+    state
+        .set_chosen_environment(here, ProjectId::new(), EnvironmentId::new())
+        .unwrap();
+
+    assert_eq!(
+        state.chosen_environment(here, ProjectId::new()).unwrap(),
+        None
+    );
+}
+
+#[test]
+fn the_chosen_environment_is_replaced_and_cleared() {
+    let temp = TempDir::new().unwrap();
+    let state = DataPaths::from_root(temp.path().join("smart-env"))
+        .state()
+        .unwrap();
+    let project = ProjectId::new();
+    let (staging, qa) = (EnvironmentId::new(), EnvironmentId::new());
+    let here = Path::new("/code/payments");
+
+    state
+        .set_chosen_environment(here, project, staging)
+        .unwrap();
+    state.set_chosen_environment(here, project, qa).unwrap();
+    assert_eq!(state.chosen_environment(here, project).unwrap(), Some(qa));
+
+    assert!(state.clear_chosen_environment(here).unwrap());
+    assert_eq!(state.chosen_environment(here, project).unwrap(), None);
+    assert!(!state.clear_chosen_environment(here).unwrap());
+}
+
+#[test]
+fn forgetting_an_environment_drops_its_choices_and_consents() {
+    let temp = TempDir::new().unwrap();
+    let state = DataPaths::from_root(temp.path().join("smart-env"))
+        .state()
+        .unwrap();
+    let project = ProjectId::new();
+    let (gone, kept) = (EnvironmentId::new(), EnvironmentId::new());
+    let consent = VarConsent {
+        key_id: KeyId::new(),
+        version: 1,
+    };
+    let (a, b) = (Path::new("/code/a"), Path::new("/code/b"));
+    state.set_chosen_environment(a, project, gone).unwrap();
+    state.set_chosen_environment(b, project, kept).unwrap();
+    state.set_var_consent(gone, &var("PATH"), &consent).unwrap();
+    state.set_var_consent(kept, &var("PATH"), &consent).unwrap();
+
+    state.forget_environment(gone).unwrap();
+
+    assert_eq!(state.chosen_environment(a, project).unwrap(), None);
+    assert_eq!(state.chosen_environment(b, project).unwrap(), Some(kept));
+    assert_eq!(state.var_consent(gone, &var("PATH")).unwrap(), None);
+    assert_eq!(
+        state.var_consent(kept, &var("PATH")).unwrap(),
+        Some(consent)
+    );
+}
+
+#[test]
+fn state_schema_4_is_upgraded_keeping_settings_and_trust() {
+    let temp = TempDir::new().unwrap();
+    let paths = DataPaths::from_root(temp.path().join("smart-env"));
+    let here = Path::new("/code/payments");
+    {
+        // Schema 4 as the auto-activate item wrote it.
+        state_v1(paths.state_db());
+        let state = paths.state().unwrap();
+        state.set_auto_activate(false).unwrap();
+        state.set_trust(here, &allowed(7)).unwrap();
+        drop(state);
+        let conn = rusqlite::Connection::open(paths.state_db()).unwrap();
+        conn.execute_batch("DROP TABLE IF EXISTS env_choice; PRAGMA user_version = 4;")
+            .unwrap();
+    }
+
+    let state = paths.state().unwrap();
+
+    assert!(!state.auto_activate().unwrap());
+    assert_eq!(state.trust(here).unwrap(), Some(allowed(7)));
+    let (project, env) = (ProjectId::new(), EnvironmentId::new());
+    state.set_chosen_environment(here, project, env).unwrap();
+    assert_eq!(state.chosen_environment(here, project).unwrap(), Some(env));
+}

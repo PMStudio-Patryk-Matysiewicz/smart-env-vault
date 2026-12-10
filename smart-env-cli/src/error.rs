@@ -106,6 +106,12 @@ impl From<VaultError> for CliError {
                 "Environment not found.".to_owned(),
                 "Check the environment name in --env or smart-env.toml",
             ),
+            VaultError::InvalidName => (
+                "invalid_name",
+                Usage,
+                "Invalid name: use 1 to 64 letters, digits, '.', '_' or '-', starting with a letter or a digit.".to_owned(),
+                "Example: payments, staging-eu, v1.2",
+            ),
             VaultError::SecretNotFound => (
                 "secret_not_found",
                 NotFound,

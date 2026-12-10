@@ -5,8 +5,8 @@ use clap::error::{ContextKind, ContextValue, ErrorKind};
 use clap::{Args, Parser, Subcommand, ValueEnum};
 
 use crate::{
-    CliError, Context, EnvRef, Exit, Interaction, Shell, hook, import, init, lock, reserved, run,
-    setup, status, trust, variables,
+    CliError, Context, EnvRef, Exit, Interaction, Shell, diff, hook, import, init, lock, projects,
+    reserved, run, setup, status, trust, use_env, variables,
 };
 
 /// `smart-env` command line.
@@ -55,6 +55,93 @@ pub enum OnOff {
     On,
     /// Disabled.
     Off,
+}
+
+/// `--kind` of `environment create`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub enum KindArg {
+    /// Local development.
+    Dev,
+    /// Pre-production.
+    Staging,
+    /// Production (protected by default).
+    Prod,
+    /// Anything else.
+    Custom,
+}
+
+/// `smart-env project ...`.
+#[derive(Debug, Subcommand)]
+pub enum ProjectAction {
+    /// Projects in the vault.
+    Ls,
+    /// Create an empty project (smart-env init links a directory to it).
+    Create {
+        /// Project name.
+        name: String,
+    },
+    /// Rename a project; smart-env.toml files keep working through project_id.
+    Rename {
+        /// Current name.
+        from: String,
+        /// New name.
+        to: String,
+    },
+    /// Delete a project with all its environments and their history (cannot
+    /// be undone).
+    Rm {
+        /// Project name.
+        name: String,
+    },
+}
+
+/// `smart-env environment ...`.
+#[derive(Debug, Subcommand)]
+pub enum EnvironmentAction {
+    /// Environments of a project (default: the project of smart-env.toml).
+    Ls {
+        /// Project name.
+        project: Option<String>,
+    },
+    /// Create an environment.
+    Create {
+        /// `<environment>` or `<project>/<environment>`.
+        #[arg(value_name = "[PROJECT/]ENVIRONMENT")]
+        environment: EnvRef,
+        /// Classification (default: from the name, e.g. prod for prod).
+        #[arg(long, value_enum)]
+        kind: Option<KindArg>,
+        /// Never load it in the shell; other commands ask first.
+        #[arg(long)]
+        protected: bool,
+    },
+    /// Rename an environment (variables, history and ids stay).
+    Rename {
+        /// `<environment>` or `<project>/<environment>`.
+        #[arg(value_name = "[PROJECT/]ENVIRONMENT")]
+        from: EnvRef,
+        /// New name.
+        to: String,
+    },
+    /// Delete an environment with its variables and their history (cannot be
+    /// undone).
+    Rm {
+        /// `<environment>` or `<project>/<environment>`.
+        #[arg(value_name = "[PROJECT/]ENVIRONMENT")]
+        environment: EnvRef,
+    },
+    /// Protect an environment: never loaded in the shell, other commands ask.
+    Protect {
+        /// `<environment>` or `<project>/<environment>`.
+        #[arg(value_name = "[PROJECT/]ENVIRONMENT")]
+        environment: EnvRef,
+    },
+    /// Stop protecting an environment.
+    Unprotect {
+        /// `<environment>` or `<project>/<environment>`.
+        #[arg(value_name = "[PROJECT/]ENVIRONMENT")]
+        environment: EnvRef,
+    },
 }
 
 /// Commands of step 2 (Stage 1). Behaviour comes with each checklist item.
@@ -176,6 +263,36 @@ pub enum Command {
     },
     /// What is active in this shell and why something is not.
     Status,
+    /// Manage projects.
+    Project {
+        /// What to do.
+        #[command(subcommand)]
+        action: ProjectAction,
+    },
+    /// Manage environments of a project.
+    Environment {
+        /// What to do.
+        #[command(subcommand)]
+        action: EnvironmentAction,
+    },
+    /// Choose the environment of this project directory on this device
+    /// (smart-env.toml stays as it is); without an argument: show it.
+    Use {
+        /// Environment of this project.
+        environment: Option<String>,
+        /// Go back to the environment of smart-env.toml.
+        #[arg(long, conflicts_with = "environment")]
+        reset: bool,
+    },
+    /// Compare two environments by name and value, without printing values.
+    Diff {
+        /// `<environment>` or `<project>/<environment>`.
+        #[arg(value_name = "[PROJECT/]ENVIRONMENT")]
+        left: EnvRef,
+        /// `<environment>` or `<project>/<environment>`.
+        #[arg(value_name = "[PROJECT/]ENVIRONMENT")]
+        right: EnvRef,
+    },
 }
 
 impl Command {
@@ -202,6 +319,10 @@ impl Command {
             Self::Deactivate => "deactivate",
             Self::AutoActivate { .. } => "auto-activate",
             Self::Status => "status",
+            Self::Project { .. } => "project",
+            Self::Environment { .. } => "environment",
+            Self::Use { .. } => "use",
+            Self::Diff { .. } => "diff",
         }
     }
 }
@@ -321,6 +442,14 @@ fn dispatch(
         }
         Command::AutoActivate { mode } => hook::auto_activate(ctx, json, *mode == OnOff::On, out),
         Command::Status => status::status(ctx, json, out),
+        Command::Project { action } => projects::project(ctx, interaction, json, action, out),
+        Command::Environment { action } => {
+            projects::environment(ctx, interaction, json, action, out)
+        }
+        Command::Use { environment, reset } => {
+            use_env::use_env(ctx, json, environment.as_deref(), *reset, out)
+        }
+        Command::Diff { left, right } => diff::diff(ctx, json, left, right, out),
     }
 }
 

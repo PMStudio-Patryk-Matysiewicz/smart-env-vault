@@ -436,6 +436,59 @@ impl StateStore {
     }
 }
 
+impl StateStore {
+    /// Environment chosen with `smart-env use` in the project directory
+    /// `dir` (canonical path of the directory with `smart-env.toml`), if it
+    /// was chosen for `project`; a choice made for another project (the
+    /// file now names a different `project_id`) does not count.
+    ///
+    /// # Errors
+    /// Storage errors.
+    pub fn chosen_environment(
+        &self,
+        dir: &Path,
+        project: ProjectId,
+    ) -> Result<Option<EnvironmentId>, DataPathsError> {
+        let _ = (dir, project);
+        todo!("F03: read the environment chosen with use")
+    }
+
+    /// Stores `env` of `project` as the choice for `dir`, replacing an
+    /// earlier one (schema 5).
+    ///
+    /// # Errors
+    /// Storage errors.
+    pub fn set_chosen_environment(
+        &self,
+        dir: &Path,
+        project: ProjectId,
+        env: EnvironmentId,
+    ) -> Result<(), DataPathsError> {
+        let _ = (dir, project, env);
+        todo!("F03: store the environment chosen with use")
+    }
+
+    /// Forgets the choice for `dir` (`smart-env use --reset`); returns
+    /// whether there was one.
+    ///
+    /// # Errors
+    /// Storage errors.
+    pub fn clear_chosen_environment(&self, dir: &Path) -> Result<bool, DataPathsError> {
+        let _ = dir;
+        todo!("F03: use --reset")
+    }
+
+    /// Forgets everything this device keeps about a deleted environment:
+    /// `use` choices and `allow --var` consents.
+    ///
+    /// # Errors
+    /// Storage errors.
+    pub fn forget_environment(&self, env: EnvironmentId) -> Result<(), DataPathsError> {
+        let _ = env;
+        todo!("F03: forget a deleted environment")
+    }
+}
+
 /// Seconds since the Unix epoch (0 if the clock is before it).
 fn unix_now() -> i64 {
     std::time::SystemTime::now()

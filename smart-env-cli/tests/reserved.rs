@@ -25,6 +25,8 @@ fn project() -> Machine {
     ok(m.setup().0);
     write_env(&m);
     ok(m.run(&["init", "--yes"], None));
+    // prod is only a second environment here; protection: tests/protected.rs.
+    ok(m.run(&["environment", "unprotect", "prod", "--yes"], None));
     m
 }
 

@@ -18,14 +18,17 @@ use zeroize::Zeroizing;
 use crate::keys::device_key;
 use crate::reserved::is_reserved;
 use crate::target::{self, Target};
-use crate::{CliError, Context, EnvRef, Exit, InjectArg};
+use crate::{CliError, Context, EnvRef, Exit, InjectArg, Interaction};
 
 /// `smart-env set NAME [--stdin] [--inject shell|run]`.
 ///
 /// Checks the name, the environment and the device key before reading the
 /// value, so nobody types a secret only to see an error.
+// Crate-private; the context, the global flags and each flag of `set`.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn set(
     ctx: &mut Context<'_>,
+    interaction: Interaction,
     json: bool,
     env: Option<&EnvRef>,
     name: &str,
@@ -35,6 +38,7 @@ pub(crate) fn set(
 ) -> Result<Exit, CliError> {
     let name = parse_name(name)?;
     let (mut vault, target) = target::resolve(ctx, env)?;
+    target::confirm_protected(ctx, interaction, &target)?;
     let key = device_key(ctx)?;
     let value = if stdin {
         read_stdin(ctx)?
@@ -156,6 +160,7 @@ pub(crate) fn ls(
 /// `smart-env rm NAME`: soft delete without asking; `undo` brings it back.
 pub(crate) fn rm(
     ctx: &mut Context<'_>,
+    interaction: Interaction,
     json: bool,
     env: Option<&EnvRef>,
     name: &str,
@@ -163,6 +168,7 @@ pub(crate) fn rm(
 ) -> Result<Exit, CliError> {
     let name = parse_name(name)?;
     let (mut vault, target) = target::resolve(ctx, env)?;
+    target::confirm_protected(ctx, interaction, &target)?;
     if !vault.remove(target.environment.id, &name)? {
         return Err(VaultError::SecretNotFound.into());
     }
@@ -195,6 +201,7 @@ pub(crate) fn rm(
 /// stay.
 pub(crate) fn rename(
     ctx: &mut Context<'_>,
+    interaction: Interaction,
     json: bool,
     env: Option<&EnvRef>,
     from: &str,
@@ -212,6 +219,7 @@ pub(crate) fn rename(
         .with_hint("Give a different new name: smart-env rename FROM TO"));
     }
     let (mut vault, target) = target::resolve(ctx, env)?;
+    target::confirm_protected(ctx, interaction, &target)?;
     vault.rename(target.environment.id, &from, &to)?;
 
     let reserved = is_reserved(to.as_str());
@@ -394,6 +402,7 @@ fn operation_text(operation: Operation) -> String {
 /// device key; never asks.
 pub(crate) fn undo(
     ctx: &mut Context<'_>,
+    interaction: Interaction,
     json: bool,
     env: Option<&EnvRef>,
     name: &str,
@@ -402,6 +411,7 @@ pub(crate) fn undo(
 ) -> Result<Exit, CliError> {
     let name = parse_name(name)?;
     let (mut vault, target) = target::resolve(ctx, env)?;
+    target::confirm_protected(ctx, interaction, &target)?;
     let key = device_key(ctx)?;
     let env_id = target.environment.id;
 
@@ -600,18 +610,18 @@ fn warnings(target: &Target, reserved: Option<&VarName>) -> Vec<String> {
     warnings
 }
 
-fn print_warnings(out: &mut dyn Write, warnings: &[String]) {
+pub(crate) fn print_warnings(out: &mut dyn Write, warnings: &[String]) {
     for warning in warnings {
         let _ = writeln!(out, "! {warning}");
     }
 }
 
-fn print_json(out: &mut dyn Write, value: serde_json::Value) {
+pub(crate) fn print_json(out: &mut dyn Write, value: serde_json::Value) {
     let _ = writeln!(out, "{value}");
 }
 
 /// `1 variable`, `2 variables`.
-fn count(n: usize, noun: &str) -> String {
+pub(crate) fn count(n: usize, noun: &str) -> String {
     if n == 1 {
         format!("1 {noun}")
     } else {

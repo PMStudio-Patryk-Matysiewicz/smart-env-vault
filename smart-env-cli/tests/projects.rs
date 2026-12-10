@@ -218,7 +218,7 @@ fn project_rename_errors() {
     let run = failed(&m, &["project", "rename", "payments", "BILLING"]);
     assert_eq!(error_code(&run), "project_name_taken");
 
-    let run = failed(&m, &["project", "rename", "payments", "-shop"]);
+    let run = failed(&m, &["project", "rename", "payments", "my*shop"]);
     assert_eq!(error_code(&run), "invalid_name");
 
     assert!(project_exists(&m.vault(), "payments"));

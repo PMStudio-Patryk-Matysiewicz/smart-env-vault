@@ -34,8 +34,9 @@ fn ok(m: &Machine, args: &[&str]) -> Run {
 
 /// Without a terminal and without `--yes`: refused before anything happens.
 fn needs_confirmation(m: &Machine, args: &[&str], stdin: &[u8]) {
-    let mut argv = args.to_vec();
-    argv.push("--json");
+    // Before the command: after `--` it would belong to the command of `run`.
+    let mut argv = vec!["--json"];
+    argv.extend_from_slice(args);
     let run = m.run_with_stdin(&argv, None, stdin);
     assert_eq!(run.exit, Exit::Usage, "{args:?}: {}", printed(&run));
     assert_eq!(error_code(&run), "confirmation_required", "{args:?}");

@@ -23,6 +23,8 @@ fn project() -> Machine {
     );
     m.write(".env.production", "API_KEY=prod-hunter2\n");
     ok(m.run(&["init", "--yes"], None));
+    // prod is only a second environment here; protection: tests/protected.rs.
+    ok(m.run(&["environment", "unprotect", "prod", "--yes"], None));
     m
 }
 

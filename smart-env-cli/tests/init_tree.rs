@@ -119,7 +119,7 @@ fn files_in_subdirectories_are_found_listed_and_imported() {
         &[
             "docker/dev/.env.production",
             "→ payments/prod",
-            "(1 variable)",
+            "(1 variable, protected)",
         ],
     );
     assert_eq!(values(&m, "dev"), pairs(&[("A", "1"), ("B", "2")]));
@@ -877,7 +877,7 @@ fn json_reports_files_renames_and_skipped_directories() {
     assert_eq!(
         report["environments"],
         serde_json::json!([
-            {"name": "dev", "files": [".env", "config/.env"], "variables": 3},
+            {"name": "dev", "files": [".env", "config/.env"], "variables": 3, "protected": false},
         ])
     );
     assert_eq!(

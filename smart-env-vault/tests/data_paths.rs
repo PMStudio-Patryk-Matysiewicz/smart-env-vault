@@ -301,8 +301,11 @@ fn state_schema_3_is_upgraded_keeping_var_consent() {
             .unwrap();
         drop(state);
         let conn = rusqlite::Connection::open(paths.state_db()).unwrap();
-        conn.execute_batch("DROP TABLE IF EXISTS settings; PRAGMA user_version = 3;")
-            .unwrap();
+        conn.execute_batch(
+            "DROP TABLE IF EXISTS settings; DROP TABLE IF EXISTS env_choice;
+             PRAGMA user_version = 3;",
+        )
+        .unwrap();
     }
 
     let state = paths.state().unwrap();

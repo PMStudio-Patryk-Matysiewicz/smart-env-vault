@@ -258,16 +258,33 @@ impl Here {
             Some(TrustDecision::Allowed { .. }) => "changed",
             None => "not_allowed",
         };
-        let env = file.resolve(vault).ok().and_then(|resolved| {
-            vault
-                .environments(resolved.id)
-                .ok()?
-                .into_iter()
-                .find(|info| info.name == file.environment)
-                .map(|info| info.id)
+        let resolved = file.resolve(vault).ok();
+        let chosen = resolved.as_ref().and_then(|resolved| {
+            crate::target::chosen(vault, Some(state), &found.dir, resolved.id)
         });
+        let env = match &chosen {
+            Some(info) => Some(info.id),
+            None => resolved.as_ref().and_then(|resolved| {
+                vault
+                    .environments(resolved.id)
+                    .ok()?
+                    .into_iter()
+                    .find(|info| info.name == file.environment)
+                    .map(|info| info.id)
+            }),
+        };
+        let project = resolved
+            .and_then(|resolved| resolved.renamed_to)
+            .unwrap_or(file.project);
+        let label = match &chosen {
+            Some(info) => format!(
+                "{project}/{} (chosen with smart-env use; smart-env.toml says {})",
+                info.name, file.environment
+            ),
+            None => format!("{project}/{}", file.environment),
+        };
         Self {
-            label: format!("{}/{}", file.project, file.environment),
+            label,
             path: found.dir.clone(),
             trust,
             env,

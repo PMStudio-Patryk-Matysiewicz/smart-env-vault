@@ -16,7 +16,7 @@ use smart_env_vault::{SecretError, VarName, VaultError};
 use crate::keys::device_key;
 use crate::reserved::{Consent, consent, is_reserved};
 use crate::variables::env_flag;
-use crate::{ChildCommand, CliError, Context, EnvRef, Exit, target};
+use crate::{ChildCommand, CliError, Context, EnvRef, Exit, Interaction, target};
 
 /// Runs `command` (program and arguments) with the variables of the
 /// environment chosen by `env`.
@@ -25,6 +25,7 @@ use crate::{ChildCommand, CliError, Context, EnvRef, Exit, target};
 /// starting anything.
 pub(crate) fn run(
     ctx: &mut Context<'_>,
+    interaction: Interaction,
     env: Option<&EnvRef>,
     only: &[String],
     except: &[String],
@@ -38,6 +39,7 @@ pub(crate) fn run(
     let except = parse_names(except)?;
 
     let (vault, target) = target::resolve(ctx, env)?;
+    target::confirm_protected(ctx, interaction, &target)?;
     let key = device_key(ctx)?;
     let variables = vault.read_all(target.environment.id, &key)?;
 

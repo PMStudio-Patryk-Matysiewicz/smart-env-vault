@@ -23,6 +23,9 @@ fn project() -> Machine {
     m.write(".env.production", "API_KEY=prod-hunter2\n");
     let init = m.run(&["init", "--yes"], None);
     assert_eq!(init.exit, Exit::Success, "{}", printed(&init));
+    // prod is only a second environment here; protection: tests/protected.rs.
+    let run = m.run(&["environment", "unprotect", "prod", "--yes"], None);
+    assert_eq!(run.exit, Exit::Success, "{}", printed(&run));
     m
 }
 

@@ -57,6 +57,7 @@ pub(crate) fn run(
         }
     })?);
     let parsed = Dotenv::parse(&bytes).map_err(|error| env_file_invalid(&label, &error))?;
+    target::confirm_protected(ctx, interaction, &target)?;
     if interaction == Interaction::NonInteractive {
         return Err(CliError::confirmation_required(
             "delete the plaintext .env file",

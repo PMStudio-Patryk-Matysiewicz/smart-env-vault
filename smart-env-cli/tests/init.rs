@@ -175,7 +175,11 @@ fn output_follows_the_contract() {
     line_with(&out, &[".env ", "→ payments/dev", "(2 variables)"]);
     line_with(
         &out,
-        &[".env.production", "→ payments/prod", "(1 variable)"],
+        &[
+            ".env.production",
+            "→ payments/prod",
+            "(1 variable, protected)",
+        ],
     );
     line_with(&out, &[".env.example", "skipped (template)"]);
     line_with(&out, &["✓ Imported and verified 3 variables"]);
@@ -353,7 +357,7 @@ fn local_files_override_their_base_in_framework_order() {
         &[
             ".env.production + .env.production.local",
             "→ payments/prod",
-            "(2 variables)",
+            "(2 variables, protected)",
         ],
     );
     line_with(&out, &["✓ Imported and verified 6 variables"]);
@@ -717,8 +721,8 @@ fn json_output_describes_the_import_without_values() {
     assert_eq!(
         report["environments"],
         serde_json::json!([
-            {"name": "dev", "files": [".env"], "variables": 2},
-            {"name": "prod", "files": [".env.production"], "variables": 1},
+            {"name": "dev", "files": [".env"], "variables": 2, "protected": false},
+            {"name": "prod", "files": [".env.production"], "variables": 1, "protected": true},
         ])
     );
     assert_eq!(

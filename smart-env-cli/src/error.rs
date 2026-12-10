@@ -45,6 +45,13 @@ impl CliError {
         .with_hint("Confirm up front with --yes")
     }
 
+    /// The user answered "no" (or typed another name) to a confirmation
+    /// (code `not_confirmed`, exit 2); nothing was done.
+    pub fn not_confirmed(message: impl Into<String>) -> Self {
+        Self::new("not_confirmed", Exit::Usage, message)
+            .with_hint("Nothing was changed. Run the command again to confirm")
+    }
+
     /// Stable machine-readable code, e.g. `environment_not_found`.
     pub fn code(&self) -> &'static str {
         self.code

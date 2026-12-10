@@ -332,11 +332,17 @@ pub(crate) fn run(
                 "name": merged.name,
                 "files": merged.files,
                 "variables": merged.entries.len(),
+                "protected": kind_of(&merged.name) == EnvKind::Prod,
             })
         })
         .collect();
     if !has_default {
-        listed.push(json!({ "name": default_env, "files": [], "variables": 0 }));
+        listed.push(json!({
+            "name": default_env,
+            "files": [],
+            "variables": 0,
+            "protected": kind_of(&default_env) == EnvKind::Prod,
+        }));
     }
     report.finish_json(json!({
         "status": "initialized",
@@ -717,7 +723,7 @@ fn classify(file: &str) -> Class {
     }
 }
 
-fn kind_of(environment: &str) -> EnvKind {
+pub(crate) fn kind_of(environment: &str) -> EnvKind {
     match environment {
         "dev" => EnvKind::Dev,
         "staging" => EnvKind::Staging,
@@ -1229,8 +1235,14 @@ impl<'a> Report<'a> {
             .unwrap_or(0);
         self.line("Found files:");
         for (label, environment, variables) in rows {
+            // New `prod` environments start protected (F03).
+            let protected = if kind_of(environment) == EnvKind::Prod {
+                ", protected"
+            } else {
+                ""
+            };
             self.line(&format!(
-                "  {label:<width$} → {project}/{environment} ({})",
+                "  {label:<width$} → {project}/{environment} ({}{protected})",
                 count(*variables, "variable")
             ));
         }

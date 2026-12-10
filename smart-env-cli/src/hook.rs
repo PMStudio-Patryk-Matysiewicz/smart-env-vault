@@ -73,6 +73,12 @@ pub(crate) fn activate(
 ) -> Result<Exit, CliError> {
     let previous = ctx.hook_state.as_deref().and_then(State::parse);
     let (vault, target) = target::resolve(ctx, env)?;
+    if target.environment.protected {
+        return Err(target::environment_protected(
+            &target.project,
+            &target.environment.name,
+        ));
+    }
     let key = device_key(ctx)?;
     let data = ctx.data.clone().ok_or_else(no_data_directory)?;
     let consents = data.state().ok();
@@ -338,6 +344,23 @@ impl Found {
     }
 }
 
+/// The environment the hook loads for `found`: the one chosen with
+/// `smart-env use` here, else the one `smart-env.toml` names. `None` if it
+/// cannot tell (the full path reports why).
+fn selected(vault: &Vault, data: &DataPaths, found: &Found) -> Option<EnvironmentId> {
+    let file = found.file().ok()?;
+    let state = data.state().ok();
+    if let Some(info) = target::chosen(vault, state.as_ref(), &found.dir, file.project_id) {
+        return Some(info.id);
+    }
+    vault
+        .environments(file.project_id)
+        .ok()?
+        .into_iter()
+        .find(|info| info.name == file.environment)
+        .map(|info| info.id)
+}
+
 /// One prompt's output.
 struct Step {
     shell: Shell,
@@ -398,9 +421,11 @@ impl Step {
             kind: StateKind::Active { env, revision, .. },
             ..
         }) = previous.filter(here)
-            && Vault::open(data.vault_db())
-                .and_then(|vault| vault.revision(*env))
+            && let Ok(vault) = Vault::open(data.vault_db())
+            && vault
+                .revision(*env)
                 .is_ok_and(|current| current == *revision)
+            && selected(&vault, &data, &found) == Some(*env)
         {
             return;
         }
@@ -560,14 +585,27 @@ impl Step {
         let vault = Vault::open(data.vault_db()).map_err(|e| failed(&label, e.into()))?;
         let resolved = file.resolve(&vault).map_err(|e| failed(&label, e))?;
         let project = resolved.renamed_to.unwrap_or(file.project);
-        let label = format!("{project}/{}", file.environment);
-        let env = vault
-            .environments(resolved.id)
-            .map_err(|e| failed(&label, e.into()))?
-            .into_iter()
-            .find(|info| info.name == file.environment)
-            .ok_or_else(|| failed(&label, VaultError::EnvironmentNotFound.into()))?
-            .id;
+        let info = match target::chosen(&vault, state.as_ref(), &found.dir, resolved.id) {
+            Some(info) => info,
+            None => {
+                let label = format!("{project}/{}", file.environment);
+                vault
+                    .environments(resolved.id)
+                    .map_err(|e| failed(&label, e.into()))?
+                    .into_iter()
+                    .find(|info| info.name == file.environment)
+                    .ok_or_else(|| failed(&label, VaultError::EnvironmentNotFound.into()))?
+            }
+        };
+        let label = format!("{project}/{}", info.name);
+        if info.protected {
+            let message = format!(
+                "{label} is protected and is not loaded by the hook. Use: smart-env run --env {} -- <command>",
+                info.name
+            );
+            return Err(error(&label, "protected", message));
+        }
+        let env = info.id;
 
         let key = device_key(ctx).map_err(|e| {
             if e.code() == "key_locked" {

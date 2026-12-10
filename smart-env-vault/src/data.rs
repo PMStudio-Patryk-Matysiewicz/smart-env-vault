@@ -6,7 +6,7 @@ use std::{
 };
 use thiserror::Error;
 
-const STATE_SCHEMA_VERSION: i64 = 4;
+const STATE_SCHEMA_VERSION: i64 = 5;
 
 /// Schema 2: shell hook trust (`smart-env allow` / `deny`).
 const STATE_SCHEMA_2: &str = "
@@ -25,6 +25,17 @@ const STATE_SCHEMA_4: &str = "
     CREATE TABLE settings (
         key TEXT PRIMARY KEY,
         value TEXT NOT NULL
+    ) STRICT;
+";
+
+/// Schema 5: environment chosen with `smart-env use`, per project
+/// directory (F03).
+const STATE_SCHEMA_5: &str = "
+    CREATE TABLE env_choice (
+        path BLOB PRIMARY KEY,
+        project_id TEXT NOT NULL,
+        environment_id TEXT NOT NULL,
+        chosen_at INTEGER NOT NULL
     ) STRICT;
 ";
 
@@ -238,6 +249,7 @@ impl StateStore {
         tx.execute_batch(STATE_SCHEMA_2)?;
         tx.execute_batch(STATE_SCHEMA_3)?;
         tx.execute_batch(STATE_SCHEMA_4)?;
+        tx.execute_batch(STATE_SCHEMA_5)?;
         tx.pragma_update(None, "user_version", STATE_SCHEMA_VERSION)?;
         tx.commit()?;
         Ok(Self { conn })
@@ -250,9 +262,15 @@ impl StateStore {
         // upgraded in place (schema 1 had no tables).
         let upgrades: &[&str] = match version {
             STATE_SCHEMA_VERSION => &[],
-            1 => &[STATE_SCHEMA_2, STATE_SCHEMA_3, STATE_SCHEMA_4],
-            2 => &[STATE_SCHEMA_3, STATE_SCHEMA_4],
-            3 => &[STATE_SCHEMA_4],
+            1 => &[
+                STATE_SCHEMA_2,
+                STATE_SCHEMA_3,
+                STATE_SCHEMA_4,
+                STATE_SCHEMA_5,
+            ],
+            2 => &[STATE_SCHEMA_3, STATE_SCHEMA_4, STATE_SCHEMA_5],
+            3 => &[STATE_SCHEMA_4, STATE_SCHEMA_5],
+            4 => &[STATE_SCHEMA_5],
             _ => return Err(DataPathsError::UnsupportedState),
         };
         if !upgrades.is_empty() {
@@ -449,8 +467,26 @@ impl StateStore {
         dir: &Path,
         project: ProjectId,
     ) -> Result<Option<EnvironmentId>, DataPathsError> {
-        let _ = (dir, project);
-        todo!("F03: read the environment chosen with use")
+        let row = self
+            .conn
+            .query_row(
+                "SELECT project_id, environment_id FROM env_choice WHERE path = ?1",
+                [path_key(dir)],
+                |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+            )
+            .optional()?;
+        let Some((chosen_for, env)) = row else {
+            return Ok(None);
+        };
+        let chosen_for: ProjectId = chosen_for
+            .parse()
+            .map_err(|_| DataPathsError::UnsupportedState)?;
+        if chosen_for != project {
+            return Ok(None);
+        }
+        env.parse()
+            .map(Some)
+            .map_err(|_| DataPathsError::UnsupportedState)
     }
 
     /// Stores `env` of `project` as the choice for `dir`, replacing an
@@ -464,8 +500,19 @@ impl StateStore {
         project: ProjectId,
         env: EnvironmentId,
     ) -> Result<(), DataPathsError> {
-        let _ = (dir, project, env);
-        todo!("F03: store the environment chosen with use")
+        self.conn.execute(
+            "INSERT INTO env_choice (path, project_id, environment_id, chosen_at)
+             VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT (path) DO UPDATE SET project_id = excluded.project_id,
+                 environment_id = excluded.environment_id, chosen_at = excluded.chosen_at",
+            rusqlite::params![
+                path_key(dir),
+                project.to_string(),
+                env.to_string(),
+                unix_now()
+            ],
+        )?;
+        Ok(())
     }
 
     /// Forgets the choice for `dir` (`smart-env use --reset`); returns
@@ -474,8 +521,10 @@ impl StateStore {
     /// # Errors
     /// Storage errors.
     pub fn clear_chosen_environment(&self, dir: &Path) -> Result<bool, DataPathsError> {
-        let _ = dir;
-        todo!("F03: use --reset")
+        let removed = self
+            .conn
+            .execute("DELETE FROM env_choice WHERE path = ?1", [path_key(dir)])?;
+        Ok(removed > 0)
     }
 
     /// Forgets everything this device keeps about a deleted environment:
@@ -484,8 +533,12 @@ impl StateStore {
     /// # Errors
     /// Storage errors.
     pub fn forget_environment(&self, env: EnvironmentId) -> Result<(), DataPathsError> {
-        let _ = env;
-        todo!("F03: forget a deleted environment")
+        let env = env.to_string();
+        self.conn
+            .execute("DELETE FROM env_choice WHERE environment_id = ?1", [&env])?;
+        self.conn
+            .execute("DELETE FROM var_consent WHERE environment_id = ?1", [&env])?;
+        Ok(())
     }
 }
 

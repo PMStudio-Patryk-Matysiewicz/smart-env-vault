@@ -404,17 +404,19 @@ fn dispatch(
             name,
             stdin,
             inject,
-        } => variables::set(ctx, json, env, name, *stdin, *inject, out),
+        } => variables::set(ctx, interaction, json, env, name, *stdin, *inject, out),
         Command::Ls => variables::ls(ctx, json, env, out),
-        Command::Rm { name } => variables::rm(ctx, json, env, name, out),
-        Command::Rename { from, to } => variables::rename(ctx, json, env, from, to, out),
+        Command::Rm { name } => variables::rm(ctx, interaction, json, env, name, out),
+        Command::Rename { from, to } => {
+            variables::rename(ctx, interaction, json, env, from, to, out)
+        }
         Command::History { name } => variables::history(ctx, json, env, name, out),
-        Command::Undo { name, to } => variables::undo(ctx, json, env, name, *to, out),
+        Command::Undo { name, to } => variables::undo(ctx, interaction, json, env, name, *to, out),
         Command::Run {
             only,
             except,
             command,
-        } => run::run(ctx, env, only, except, command, err),
+        } => run::run(ctx, interaction, env, only, except, command, err),
         Command::Unlock => lock::unlock(ctx, json, out),
         Command::Lock => lock::lock(ctx, json, out),
         Command::Allow {

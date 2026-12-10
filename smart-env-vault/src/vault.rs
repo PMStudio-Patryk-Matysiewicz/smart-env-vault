@@ -562,13 +562,11 @@ impl Vault {
     /// [`VaultError::ProjectNameTaken`] if a project with this name already
     /// exists (also when it differs only in case).
     pub fn create_project(&mut self, name: &str) -> Result<ProjectId, VaultError> {
-        let id = ProjectId::new();
-        self.conn
-            .execute(
-                "INSERT INTO projects (id, vault_id, name) VALUES (?1, ?2, ?3)",
-                params![id, self.id, name],
-            )
-            .map_err(|error| unique_as(error, VaultError::ProjectNameTaken))?;
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let id = insert_project(&tx, self.id, name)?;
+        tx.commit()?;
         Ok(id)
     }
 
@@ -578,8 +576,9 @@ impl Vault {
     /// Returns the project id and the environment ids in input order.
     ///
     /// # Errors
-    /// [`VaultError::ProjectNameTaken`], [`VaultError::EnvironmentNameTaken`]
-    /// (a name repeated in `environments`), [`VaultError::DuplicateName`] (a
+    /// [`VaultError::InvalidName`], [`VaultError::ProjectNameTaken`],
+    /// [`VaultError::EnvironmentNameTaken`] (a name repeated in
+    /// `environments`, also in another case), [`VaultError::DuplicateName`] (a
     /// variable repeated in one environment), [`VaultError::NoRecipients`].
     /// Nothing is written on error.
     pub fn import_project(
@@ -603,21 +602,11 @@ impl Vault {
             return Err(VaultError::NoRecipients);
         }
 
-        let project = ProjectId::new();
-        tx.execute(
-            "INSERT INTO projects (id, vault_id, name) VALUES (?1, ?2, ?3)",
-            params![project, self.id, name],
-        )
-        .map_err(|error| unique_as(error, VaultError::ProjectNameTaken))?;
+        let project = insert_project(&tx, self.id, name)?;
 
         let mut ids = Vec::with_capacity(environments.len());
         for environment in environments {
-            let id = EnvironmentId::new();
-            tx.execute(
-                "INSERT INTO environments (id, project_id, name, kind) VALUES (?1, ?2, ?3, ?4)",
-                params![id, project, environment.name, environment.kind.as_str()],
-            )
-            .map_err(|error| unique_as(error, VaultError::EnvironmentNameTaken))?;
+            let id = insert_environment(&tx, project, environment.name, environment.kind)?;
             tx.execute(
                 "INSERT INTO environment_deks (environment_id, version) VALUES (?1, 1)",
                 [id],
@@ -698,7 +687,18 @@ impl Vault {
     /// # Errors
     /// Storage errors.
     pub fn projects(&self) -> Result<Vec<ProjectInfo>, VaultError> {
-        todo!("F03: list projects")
+        let mut statement = self
+            .conn
+            .prepare("SELECT id, name FROM projects WHERE vault_id = ?1 ORDER BY name")?;
+        let projects = statement
+            .query_map([self.id], |row| {
+                Ok(ProjectInfo {
+                    id: row.get(0)?,
+                    name: row.get(1)?,
+                })
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(projects)
     }
 
     /// Renames a project. Only the label changes: its id, the ids of its
@@ -709,8 +709,21 @@ impl Vault {
     /// [`VaultError::ProjectNotFound`], [`VaultError::InvalidName`],
     /// [`VaultError::ProjectNameTaken`] (also when it differs only in case).
     pub fn rename_project(&mut self, project: ProjectId, name: &str) -> Result<(), VaultError> {
-        let _ = (project, name);
-        todo!("F03: rename a project")
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        ensure_project(&tx, self.id, project)?;
+        check_name(name)?;
+        if project_name_taken(&tx, self.id, name, Some(project))? {
+            return Err(VaultError::ProjectNameTaken);
+        }
+        tx.execute(
+            "UPDATE projects SET name = ?1 WHERE id = ?2",
+            params![name, project],
+        )
+        .map_err(|error| unique_as(error, VaultError::ProjectNameTaken))?;
+        tx.commit()?;
+        Ok(())
     }
 
     /// Deletes a project with all its environments, their DEKs, wraps,
@@ -719,8 +732,15 @@ impl Vault {
     /// # Errors
     /// [`VaultError::ProjectNotFound`]; nothing is deleted on error.
     pub fn remove_project(&mut self, project: ProjectId) -> Result<(), VaultError> {
-        let _ = project;
-        todo!("F03: cascade delete of a project")
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        ensure_project(&tx, self.id, project)?;
+        // Environments, DEKs, wraps, secrets, history and events follow
+        // through `ON DELETE CASCADE`.
+        tx.execute("DELETE FROM projects WHERE id = ?1", [project])?;
+        tx.commit()?;
+        Ok(())
     }
 
     /// Id of the project with this name, `None` if there is none.
@@ -947,13 +967,15 @@ impl Vault {
     }
 
     /// Creates an environment with a new DEK (version 1) wrapped separately
-    /// for every active recipient of the vault.
+    /// for every active recipient of the vault. An environment of kind
+    /// [`EnvKind::Prod`] starts protected.
     ///
     /// # Errors
     /// [`VaultError::NoRecipients`] if the vault has no active recipient,
     /// [`VaultError::ProjectNotFound`] for an unknown project,
-    /// [`VaultError::EnvironmentNameTaken`] for a duplicate name in the
-    /// project. Nothing is written on error.
+    /// [`VaultError::InvalidName`], [`VaultError::EnvironmentNameTaken`] for
+    /// a duplicate name in the project (also in another case). Nothing is
+    /// written on error.
     pub fn create_environment(
         &mut self,
         project: ProjectId,
@@ -983,12 +1005,7 @@ impl Vault {
         .optional()?
         .ok_or(VaultError::ProjectNotFound)?;
 
-        let id = EnvironmentId::new();
-        tx.execute(
-            "INSERT INTO environments (id, project_id, name, kind) VALUES (?1, ?2, ?3, ?4)",
-            params![id, project, name, kind.as_str()],
-        )
-        .map_err(|error| unique_as(error, VaultError::EnvironmentNameTaken))?;
+        let id = insert_environment(&tx, project, name, kind)?;
         tx.execute(
             "INSERT INTO environment_deks (environment_id, version) VALUES (?1, 1)",
             [id],
@@ -1009,8 +1026,21 @@ impl Vault {
     /// [`VaultError::EnvironmentNameTaken`] (also when it differs only in
     /// case from another environment of the project).
     pub fn rename_environment(&mut self, env: EnvironmentId, name: &str) -> Result<(), VaultError> {
-        let _ = (env, name);
-        todo!("F03: rename an environment")
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let project = environment_project(&tx, env)?;
+        check_name(name)?;
+        if environment_name_taken(&tx, project, name, Some(env))? {
+            return Err(VaultError::EnvironmentNameTaken);
+        }
+        tx.execute(
+            "UPDATE environments SET name = ?1 WHERE id = ?2",
+            params![name, env],
+        )
+        .map_err(|error| unique_as(error, VaultError::EnvironmentNameTaken))?;
+        tx.commit()?;
+        Ok(())
     }
 
     /// Deletes an environment with its DEKs, wraps, secrets, history and
@@ -1019,8 +1049,15 @@ impl Vault {
     /// # Errors
     /// [`VaultError::EnvironmentNotFound`]; nothing is deleted on error.
     pub fn remove_environment(&mut self, env: EnvironmentId) -> Result<(), VaultError> {
-        let _ = env;
-        todo!("F03: cascade delete of an environment")
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        environment_project(&tx, env)?;
+        // DEKs, wraps, secrets, history and events follow through
+        // `ON DELETE CASCADE`.
+        tx.execute("DELETE FROM environments WHERE id = ?1", [env])?;
+        tx.commit()?;
+        Ok(())
     }
 
     /// Marks an environment protected or not (F03).
@@ -1028,8 +1065,14 @@ impl Vault {
     /// # Errors
     /// [`VaultError::EnvironmentNotFound`].
     pub fn set_protected(&mut self, env: EnvironmentId, protected: bool) -> Result<(), VaultError> {
-        let _ = (env, protected);
-        todo!("F03: protect / unprotect an environment")
+        let changed = self.conn.execute(
+            "UPDATE environments SET protected = ?1 WHERE id = ?2",
+            params![protected, env],
+        )?;
+        if changed == 0 {
+            return Err(VaultError::EnvironmentNotFound);
+        }
+        Ok(())
     }
 
     /// Saves a secret: creates it or overwrites its value.
@@ -1842,6 +1885,118 @@ fn meta_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Result<SecretMeta,
 }
 
 /// [`VaultError::EnvironmentNotFound`] unless the environment exists.
+/// Longest project or environment name (F03).
+const MAX_LABEL_LEN: usize = 64;
+
+/// F03 name rules for projects and environments: 1 to 64 characters
+/// `[A-Za-z0-9._-]`, the first a letter or a digit (not a flag, not a path).
+fn check_name(name: &str) -> Result<(), VaultError> {
+    let valid = name.len() <= MAX_LABEL_LEN
+        && name.starts_with(|c: char| c.is_ascii_alphanumeric())
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'));
+    if valid {
+        Ok(())
+    } else {
+        Err(VaultError::InvalidName)
+    }
+}
+
+/// Whether another project of the vault has this name in any case. Names
+/// are ASCII (see [`check_name`]), so SQLite's ASCII `lower` is enough.
+fn project_name_taken(
+    conn: &Connection,
+    vault: VaultId,
+    name: &str,
+    except: Option<ProjectId>,
+) -> Result<bool, VaultError> {
+    Ok(conn
+        .query_row(
+            "SELECT 1 FROM projects
+              WHERE vault_id = ?1 AND lower(name) = lower(?2) AND id IS NOT ?3",
+            params![vault, name, except],
+            |_| Ok(()),
+        )
+        .optional()?
+        .is_some())
+}
+
+/// Whether another environment of the project has this name in any case.
+fn environment_name_taken(
+    conn: &Connection,
+    project: ProjectId,
+    name: &str,
+    except: Option<EnvironmentId>,
+) -> Result<bool, VaultError> {
+    Ok(conn
+        .query_row(
+            "SELECT 1 FROM environments
+              WHERE project_id = ?1 AND lower(name) = lower(?2) AND id IS NOT ?3",
+            params![project, name, except],
+            |_| Ok(()),
+        )
+        .optional()?
+        .is_some())
+}
+
+fn insert_project(conn: &Connection, vault: VaultId, name: &str) -> Result<ProjectId, VaultError> {
+    check_name(name)?;
+    if project_name_taken(conn, vault, name, None)? {
+        return Err(VaultError::ProjectNameTaken);
+    }
+    let id = ProjectId::new();
+    conn.execute(
+        "INSERT INTO projects (id, vault_id, name) VALUES (?1, ?2, ?3)",
+        params![id, vault, name],
+    )
+    .map_err(|error| unique_as(error, VaultError::ProjectNameTaken))?;
+    Ok(id)
+}
+
+/// Inserts the environment row; `prod` starts protected (policy as data).
+fn insert_environment(
+    conn: &Connection,
+    project: ProjectId,
+    name: &str,
+    kind: EnvKind,
+) -> Result<EnvironmentId, VaultError> {
+    check_name(name)?;
+    if environment_name_taken(conn, project, name, None)? {
+        return Err(VaultError::EnvironmentNameTaken);
+    }
+    let id = EnvironmentId::new();
+    conn.execute(
+        "INSERT INTO environments (id, project_id, name, kind, protected)
+         VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![id, project, name, kind.as_str(), kind == EnvKind::Prod],
+    )
+    .map_err(|error| unique_as(error, VaultError::EnvironmentNameTaken))?;
+    Ok(id)
+}
+
+fn ensure_project(conn: &Connection, vault: VaultId, project: ProjectId) -> Result<(), VaultError> {
+    conn.query_row(
+        "SELECT 1 FROM projects WHERE id = ?1 AND vault_id = ?2",
+        params![project, vault],
+        |_| Ok(()),
+    )
+    .optional()?
+    .ok_or(VaultError::ProjectNotFound)
+}
+
+/// The project of an environment; [`VaultError::EnvironmentNotFound`] if
+/// there is no such environment.
+fn environment_project(conn: &Connection, env: EnvironmentId) -> Result<ProjectId, VaultError> {
+    conn.query_row(
+        "SELECT project_id FROM environments WHERE id = ?1",
+        [env],
+        |row| row.get(0),
+    )
+    .optional()?
+    .ok_or(VaultError::EnvironmentNotFound)
+}
+
 fn ensure_environment(conn: &Connection, env: EnvironmentId) -> Result<(), VaultError> {
     conn.query_row(
         "SELECT 1 FROM environments WHERE id = ?1",

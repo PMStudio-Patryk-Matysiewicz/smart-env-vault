@@ -74,13 +74,22 @@ pub enum KindArg {
 #[derive(Debug, Subcommand)]
 pub enum ProjectAction {
     /// Projects in the vault.
+    #[command(after_help = "Examples:
+  smart-env project ls
+  smart-env project ls --json")]
     Ls,
     /// Create an empty project (smart-env init links a directory to it).
+    #[command(after_help = "Examples:
+  smart-env project create payments
+  # then, in the project directory:
+  smart-env init")]
     Create {
         /// Project name.
         name: String,
     },
     /// Rename a project; smart-env.toml files keep working through project_id.
+    #[command(after_help = "Examples:
+  smart-env project rename payments billing")]
     Rename {
         /// Current name.
         from: String,
@@ -89,6 +98,9 @@ pub enum ProjectAction {
     },
     /// Delete a project with all its environments and their history (cannot
     /// be undone).
+    #[command(after_help = "Examples:
+  smart-env project rm old-prototype
+  smart-env project rm old-prototype --yes   # no confirmation")]
     Rm {
         /// Project name.
         name: String,
@@ -99,11 +111,18 @@ pub enum ProjectAction {
 #[derive(Debug, Subcommand)]
 pub enum EnvironmentAction {
     /// Environments of a project (default: the project of smart-env.toml).
+    #[command(after_help = "Examples:
+  smart-env environment ls            # project of ./smart-env.toml
+  smart-env environment ls payments")]
     Ls {
         /// Project name.
         project: Option<String>,
     },
     /// Create an environment.
+    #[command(after_help = "Examples:
+  smart-env environment create staging
+  smart-env environment create payments/qa --kind staging
+  smart-env environment create live --kind prod --protected")]
     Create {
         /// `<environment>` or `<project>/<environment>`.
         #[arg(value_name = "[PROJECT/]ENVIRONMENT")]
@@ -116,6 +135,9 @@ pub enum EnvironmentAction {
         protected: bool,
     },
     /// Rename an environment (variables, history and ids stay).
+    #[command(after_help = "Examples:
+  smart-env environment rename qa staging
+  smart-env environment rename payments/qa staging")]
     Rename {
         /// `<environment>` or `<project>/<environment>`.
         #[arg(value_name = "[PROJECT/]ENVIRONMENT")]
@@ -125,18 +147,26 @@ pub enum EnvironmentAction {
     },
     /// Delete an environment with its variables and their history (cannot be
     /// undone).
+    #[command(after_help = "Examples:
+  smart-env environment rm qa
+  smart-env environment rm payments/qa --yes")]
     Rm {
         /// `<environment>` or `<project>/<environment>`.
         #[arg(value_name = "[PROJECT/]ENVIRONMENT")]
         environment: EnvRef,
     },
     /// Protect an environment: never loaded in the shell, other commands ask.
+    #[command(after_help = "Examples:
+  smart-env environment protect prod
+  smart-env environment protect payments/prod")]
     Protect {
         /// `<environment>` or `<project>/<environment>`.
         #[arg(value_name = "[PROJECT/]ENVIRONMENT")]
         environment: EnvRef,
     },
     /// Stop protecting an environment.
+    #[command(after_help = "Examples:
+  smart-env environment unprotect staging")]
     Unprotect {
         /// `<environment>` or `<project>/<environment>`.
         #[arg(value_name = "[PROJECT/]ENVIRONMENT")]
@@ -148,16 +178,30 @@ pub enum EnvironmentAction {
 #[derive(Debug, Subcommand)]
 pub enum Command {
     /// Once per machine: device key, vault, recovery key.
+    #[command(after_help = "Examples:
+  smart-env setup")]
     Setup,
     /// Import `.env` files of the current project.
+    #[command(after_help = "Examples:
+  cd ~/code/payments
+  smart-env init
+  smart-env init --yes   # no questions, e.g. in scripts")]
     Init,
     /// Import one `.env` file into an existing environment (environment from
     /// the file name unless `--env`).
+    #[command(after_help = "Examples:
+  smart-env import config/.env.staging   # into environment staging
+  smart-env import secrets.env --env prod")]
     Import {
         /// The `.env` file.
         file: std::path::PathBuf,
     },
     /// Store a variable; the value comes from a prompt or `--stdin`, never an argument.
+    #[command(after_help = "Examples:
+  smart-env set STRIPE_KEY                     # value from a hidden prompt
+  printf '%s' \"$TOKEN\" | smart-env set GITHUB_TOKEN --stdin
+  smart-env set ANALYTICS_TOKEN --inject run   # only for smart-env run
+  smart-env set API_KEY --env prod")]
     Set {
         /// Variable name.
         name: String,
@@ -169,13 +213,22 @@ pub enum Command {
         inject: Option<InjectArg>,
     },
     /// List variables (names only).
+    #[command(after_help = "Examples:
+  smart-env ls
+  smart-env ls --env payments/prod
+  smart-env ls --json")]
     Ls,
     /// Remove a variable (undoable).
+    #[command(after_help = "Examples:
+  smart-env rm OLD_API_KEY
+  smart-env undo OLD_API_KEY   # bring it back")]
     Rm {
         /// Variable name.
         name: String,
     },
     /// Rename a variable.
+    #[command(after_help = "Examples:
+  smart-env rename DB_URL DATABASE_URL")]
     Rename {
         /// Current name.
         from: String,
@@ -183,11 +236,17 @@ pub enum Command {
         to: String,
     },
     /// Versions of a variable, without values.
+    #[command(after_help = "Examples:
+  smart-env history STRIPE_KEY
+  smart-env history STRIPE_KEY --env prod --json")]
     History {
         /// Variable name.
         name: String,
     },
     /// Undo the last change of a variable (value, rename, removal or restore).
+    #[command(after_help = "Examples:
+  smart-env undo STRIPE_KEY           # previous version
+  smart-env undo STRIPE_KEY --to 3    # version 3 from smart-env history")]
     Undo {
         /// Variable name.
         name: String,
@@ -197,6 +256,11 @@ pub enum Command {
         to: Option<u32>,
     },
     /// Run a command with the environment's variables.
+    #[command(after_help = "Examples:
+  smart-env run -- npm start
+  smart-env run --env prod -- ./deploy.sh
+  smart-env run --only DATABASE_URL -- psql \"$DATABASE_URL\"
+  smart-env run --except STRIPE_KEY,GITHUB_TOKEN -- make test")]
     Run {
         /// Only these variables.
         #[arg(long, value_delimiter = ',', conflicts_with = "except")]
@@ -209,11 +273,19 @@ pub enum Command {
         command: Vec<String>,
     },
     /// Unlock the key file until the session expires (machines without a keychain).
+    #[command(after_help = "Examples:
+  smart-env unlock   # asks for the passphrase once per session")]
     Unlock,
     /// Forget the unlocked key.
+    #[command(after_help = "Examples:
+  smart-env lock")]
     Lock,
     /// Let the shell hook load this project here (until smart-env.toml changes),
     /// or pass a variable with a reserved name (--var).
+    #[command(after_help = "Examples:
+  smart-env allow                 # this directory
+  smart-env allow ~/code/payments
+  smart-env allow --var NODE_OPTIONS")]
     Allow {
         /// Project directory (default: the current one).
         dir: Option<std::path::PathBuf>,
@@ -223,6 +295,10 @@ pub enum Command {
     },
     /// Never let the shell hook load this project here, or stop passing a
     /// reserved name (--var).
+    #[command(after_help = "Examples:
+  smart-env deny
+  smart-env deny ~/code/untrusted-repo
+  smart-env deny --var NODE_OPTIONS")]
     Deny {
         /// Project directory (default: the current one).
         dir: Option<std::path::PathBuf>,
@@ -231,6 +307,10 @@ pub enum Command {
         var: Option<String>,
     },
     /// Shell integration script; `setup` adds it to the shell's startup file.
+    #[command(after_help = "Examples:
+  eval \"$(smart-env hook bash)\"   # bash, in ~/.bashrc
+  eval \"$(smart-env hook zsh)\"    # zsh, in ~/.zshrc
+  smart-env hook fish | source    # fish, in config.fish")]
     Hook {
         /// Shell to print the script for.
         #[arg(value_enum)]
@@ -251,17 +331,28 @@ pub enum Command {
         deactivate: bool,
     },
     /// Load the environment's variables into this shell until deactivate.
+    #[command(after_help = "Examples:
+  smart-env activate
+  smart-env activate --env staging")]
     Activate,
     /// Put back the variables from before the activation.
+    #[command(after_help = "Examples:
+  smart-env deactivate")]
     Deactivate,
     /// Turn loading on cd on or off on this device.
     #[command(name = "auto-activate")]
+    #[command(after_help = "Examples:
+  smart-env auto-activate off   # then: smart-env activate / deactivate
+  smart-env auto-activate on")]
     AutoActivate {
         /// on or off.
         #[arg(value_enum)]
         mode: OnOff,
     },
     /// What is active in this shell and why something is not.
+    #[command(after_help = "Examples:
+  smart-env status
+  smart-env status --json")]
     Status,
     /// Manage projects.
     Project {
@@ -277,6 +368,10 @@ pub enum Command {
     },
     /// Choose the environment of this project directory on this device
     /// (smart-env.toml stays as it is); without an argument: show it.
+    #[command(after_help = "Examples:
+  smart-env use staging   # this directory, this device
+  smart-env use           # show the current choice
+  smart-env use --reset   # back to smart-env.toml")]
     Use {
         /// Environment of this project.
         environment: Option<String>,
@@ -285,6 +380,9 @@ pub enum Command {
         reset: bool,
     },
     /// Compare two environments by name and value, without printing values.
+    #[command(after_help = "Examples:
+  smart-env diff dev prod
+  smart-env diff payments/staging payments/prod --json")]
     Diff {
         /// `<environment>` or `<project>/<environment>`.
         #[arg(value_name = "[PROJECT/]ENVIRONMENT")]

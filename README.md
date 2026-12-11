@@ -154,6 +154,8 @@ Found files:
 
 Global flags: `--env [PROJECT/]ENVIRONMENT`, `--json`, `--yes`. Run `smart-env <command> --help` for details.
 
+**Full reference with examples for every command (including `project`, `environment`, `use` and `diff`): [docs/CLI.md](docs/CLI.md).** It is generated from the command definitions, so it always matches the released version.
+
 ## How it works
 
 - **Keys.** A random device key (32-byte seed) is stored in the system keychain: macOS Keychain or the Secret Service on Linux (GNOME Keyring, KWallet). On machines without a keychain (headless Linux, SSH) the key file is encrypted with a passphrase, and `smart-env unlock` keeps it in the kernel keyring for a limited time. The hook never asks for a password.

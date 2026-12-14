@@ -44,7 +44,7 @@ No code changes in your application, in any language: it still reads plain envir
 - **Works like `.env`, minus the file.** A shell hook (bash, zsh, fish) loads variables on `cd` and restores your previous environment when you leave. Or use `smart-env run -- <cmd>` to give secrets to a single process only.
 - **Safe migration.** `init` imports every `.env` variant (`.env.production`, `.env.local` overrides and so on), reads the values back to verify them, and only then offers to delete the plaintext. It also adds the files to `.gitignore` and warns if they were ever committed.
 - **Every change is undoable.** Each value has a version history (`history`) and `undo` reverts the last change, a rename or a removal.
-- **Secrets never touch your terminal or your shell history.** Values are never command-line arguments and are never printed. `set` reads from a hidden prompt or stdin.
+- **Secrets stay off your screen and out of your shell history unless you ask for them.** Values are never command-line arguments. `set` reads from a hidden prompt or stdin. `ls`, `history`, `status` and `dump` show names or masked values only. The commands that do show a value (`export --reveal`, `edit`, `copy`, `allow --var`) need an explicit command or flag, so nothing leaks into a screen share, a recording or a pasted log by accident.
 - **Guards for dangerous names.** The hook never exports `PATH`, `LD_PRELOAD`, `GIT_*` and similar names unless you explicitly allow that variable. Variables marked `--inject run` never reach the shell at all.
 - **Local first.** No server, no account, no daemon, no network listener. One binary.
 - **Scriptable.** Every command supports `--json` (errors included), stable exit codes and `--yes` for non-interactive use.
@@ -145,12 +145,20 @@ Found files:
 | `rm` / `rename` | Remove (undoable) or rename a variable |
 | `history NAME` / `undo NAME` | Version history without values; undo the last change or go back to a version with `--to` |
 | `run -- CMD` | Run a command with the environment's variables (`--only`, `--except`) |
+| `export` | Print the values for tools that read files (dotenv, JSON or shell; `--reveal` to print on a terminal) |
+| `edit NAME` / `copy NAME` | Change a value in your editor (owner-only temporary file in memory, always removed); copy a value to the clipboard, cleared after 30 s |
+| `dump` | What a process started here gets: masked values, whether `run` passes each one, whether your shell has the same value |
+| `check [FILE]` | Check the syntax of a `.env` file without importing it |
 | `activate` / `deactivate` | Load or unload variables in the current shell explicitly |
 | `auto-activate on\|off` | Turn loading on `cd` on or off on this device |
 | `allow` / `deny` | Trust or block a project directory for the hook; `--var NAME` for reserved names |
 | `status` | What is active in this shell, and why something is not |
 | `hook bash\|zsh\|fish` | Print the shell integration script |
 | `unlock` / `lock` | Machines without a keychain: unlock the key for a session (8 h) |
+| `backup create\|verify` / `restore` | Back up the vault to a file, check a backup, restore one |
+| `recover FILE` | New machine: restore access from a backup with your recovery key |
+| `doctor` | Check this machine (permissions, keys, recovery key, hook, project, plaintext) and print the command that fixes each problem |
+| `completions bash\|zsh\|fish` | Print a shell completion script |
 
 Global flags: `--env [PROJECT/]ENVIRONMENT`, `--json`, `--yes`. Run `smart-env <command> --help` for details.
 
@@ -162,13 +170,13 @@ Global flags: `--env [PROJECT/]ENVIRONMENT`, `--json`, `--yes`. Run `smart-env <
 - **Encryption.** Each environment has its own data key (DEK). The DEK is wrapped (age, X25519) for every recipient: your device key and your recovery key. Each value is encrypted with AES-256-GCM, and the authenticated data binds it to its vault, environment, variable and version, so ciphertexts cannot be swapped between variables or replayed from an older version.
 - **Storage.** Two SQLite databases in your user data directory (`~/.local/share/smart-env` on Linux, `~/Library/Application Support/smart-env` on macOS), in a `0700` directory: `vault.db` for the encrypted data, `state.db` for per-device state such as trusted directories.
 - **Trust.** The hook loads a project only in directories you have allowed (`init` and `activate` count as consent). Allowing is tied to the directory, the project ID and the contents of `smart-env.toml`: if the file changes, the hook stops loading the project until you run `smart-env allow` again.
-- **Recovery.** Every environment is also encrypted for your recovery key, so the recovery key alone can decrypt the vault. The commands to restore a vault on a new machine with it arrive together with backup and restore (see the roadmap).
+- **Recovery.** Every environment is also encrypted for your recovery key, so the recovery key alone can decrypt the vault. On a new machine, `smart-env recover FILE` restores a backup and adds the new device with it.
 
-**What it does not protect against.** Once a variable is in your shell, every process you start from that shell can read it, just like with `.env`. Use `--inject run` and `smart-env run` for values that only one process should see. Malware running as your user can ask the keychain for the key. `smart-env` removes plaintext files and the mistakes around them. It does not sandbox your processes.
+**What it does not protect against.** Hiding values on screen guards against accidents, not against you: anyone who can use an environment can read its values (`printenv` after the hook, `smart-env run -- printenv`, `export --reveal`). Once a variable is in your shell, every process you start from that shell can read it, just like with `.env`. Use `--inject run` and `smart-env run` for values that only one process should see. Malware running as your user can ask the keychain for the key. `smart-env` removes plaintext files and the mistakes around them. It does not sandbox your processes.
 
 ## Status
 
-`smart-env` is **early software** (0.x), built and used daily by its author. The core flows (setup, init, set, run, the shell hook) are complete and covered by more than 800 tests. Two caveats:
+`smart-env` is **early software** (0.x), built and used daily by its author. The core flows (setup, init, set, run, the shell hook) are complete and covered by more than 1000 tests. Two caveats:
 
 - **The on-disk format is not frozen yet.** Until 1.0 an upgrade may change the vault format. Keep your recovery key and, for now, do not make `smart-env` the only copy of secrets you cannot regenerate.
 - **No team sharing yet.** Everything is local to one machine and one person.
@@ -177,7 +185,7 @@ Global flags: `--env [PROJECT/]ENVIRONMENT`, `--json`, `--yes`. Run `smart-env <
 
 | Stage | Scope |
 |---|---|
-| **1. Local** (in progress) | Everything above, plus multiple environments with `use` and `diff`, backup and restore, `export`, `doctor`, `sync github` for GitHub Actions secrets, `scan` for leaked values in the repository and its history, then hardening and a frozen format |
+| **1. Local** (in progress) | Everything above, plus `sync github` for GitHub Actions secrets, `scan` for leaked values in the repository and its history, a local audit log, then hardening and a frozen format |
 | **2. Team, self-hosted** | A small server (single binary) that stores only ciphertext: invitations, per-environment access, machine identities for CI, key rotation when someone leaves. Same data format, no migration of your secrets |
 | **3. Cloud** | The same model as a hosted service, for teams that do not want to run a server |
 

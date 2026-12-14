@@ -205,6 +205,16 @@ pub enum Access {
     Proxied,
 }
 
+impl FromSql for Access {
+    fn column_result(value: ValueRef<'_>) -> FromSqlResult<Self> {
+        match value.as_str()? {
+            "direct" => Ok(Self::Direct),
+            "proxied" => Ok(Self::Proxied),
+            _ => Err(FromSqlError::InvalidType),
+        }
+    }
+}
+
 /// A project of the vault, as listed by [`Vault::projects`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ProjectInfo {
@@ -773,7 +783,7 @@ impl Vault {
             .optional()?
             .ok_or(VaultError::ProjectNotFound)?;
         let mut statement = self.conn.prepare(
-            "SELECT id, name, kind, protected FROM environments
+            "SELECT id, name, kind, protected, access FROM environments
               WHERE project_id = ?1 ORDER BY name",
         )?;
         let environments = statement
@@ -783,8 +793,7 @@ impl Vault {
                     name: row.get(1)?,
                     kind: EnvKind::from_db(&row.get::<_, String>(2)?),
                     protected: row.get(3)?,
-                    // F07 red: read `environments.access`.
-                    access: Access::Direct,
+                    access: row.get(4)?,
                 })
             })?
             .collect::<Result<Vec<_>, _>>()?;

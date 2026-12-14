@@ -147,7 +147,8 @@ fn dotenv_quotes_only_values_that_need_it() {
         "MULTI='line1\nline2'\n",
         "PADDED=' padded '\n",
         "PLAIN=plain-7e2d\n",
-        "SINGLE=\"it's\"\n",
+        // A quote inside (not first) needs no quoting.
+        "SINGLE=it's\n",
         "SPACE=two words\n",
     );
     assert_eq!(run.stdout, expected);

@@ -13,6 +13,7 @@ mod dotenv;
 mod env_ref;
 mod error;
 mod exit;
+mod export;
 mod hook;
 mod import;
 mod init;
@@ -32,8 +33,8 @@ mod use_env;
 mod variables;
 
 pub use cli::{
-    BackupAction, Cli, Command, EnvironmentAction, GlobalArgs, InjectArg, KindArg, OnOff,
-    ProjectAction, execute,
+    BackupAction, Cli, Command, EnvironmentAction, FormatArg, GlobalArgs, InjectArg, KindArg,
+    OnOff, ProjectAction, execute,
 };
 pub use context::{ChildCommand, Context, ProcessRunner, Runner, System, Terminal, UNLOCK_TTL};
 pub use dotenv::{Dotenv, DotenvEntry, DotenvError, DotenvWarning};

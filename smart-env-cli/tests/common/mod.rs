@@ -191,6 +191,8 @@ pub struct Machine {
     pub launched: Rc<RefCell<Vec<Launched>>>,
     /// How the next commands started by `run` end (default: exit 0).
     pub child: Cell<ChildResult>,
+    /// Whether stdout is a terminal (default: no, as in a pipe).
+    pub stdout_terminal: bool,
     /// `$HOME`: an empty directory next to the data directory.
     pub home: PathBuf,
     /// `$SHELL`; `None` by default, so `setup` installs no hook unless a
@@ -267,6 +269,7 @@ impl Machine {
             device_label: "laptop".to_owned(),
             launched: Rc::default(),
             child: Cell::new(ChildResult::Exit(0)),
+            stdout_terminal: false,
             home,
             shell: None,
             zdotdir: None,
@@ -286,6 +289,7 @@ impl Machine {
             device_label: self.device_label.clone(),
             current_dir: Some(self.project.clone()),
             terminal,
+            stdout_is_terminal: self.stdout_terminal,
             stdin: Box::new(io::empty()),
             runner: Box::new(RecordingRunner {
                 launched: Rc::clone(&self.launched),

@@ -117,6 +117,9 @@ pub struct Context<'a> {
     pub current_dir: Option<PathBuf>,
     /// The user's terminal; `None` without one (pipe, CI, installer).
     pub terminal: Option<&'a mut dyn Terminal>,
+    /// Whether stdout is a terminal: `export` refuses to print values there
+    /// without `--reveal`.
+    pub stdout_is_terminal: bool,
     /// Standard input, read only on request (`set --stdin`).
     pub stdin: Box<dyn Read + 'a>,
     /// Starts the command of `run`.
@@ -142,6 +145,7 @@ pub struct System {
     device_label: String,
     current_dir: Option<PathBuf>,
     terminal: Option<StdTerminal>,
+    stdout_is_terminal: bool,
     shell: ShellEnv,
     executable: Option<PathBuf>,
     hook_state: Option<String>,
@@ -165,6 +169,7 @@ impl System {
             current_dir: std::env::current_dir().ok(),
             terminal: (io::stdin().is_terminal() && io::stderr().is_terminal())
                 .then_some(StdTerminal),
+            stdout_is_terminal: io::stdout().is_terminal(),
             shell: ShellEnv::detect(),
             executable: std::env::current_exe().ok(),
             // Empty: the hook is loaded and nothing is active.
@@ -185,6 +190,7 @@ impl System {
                 .terminal
                 .as_mut()
                 .map(|terminal| terminal as &mut dyn Terminal),
+            stdout_is_terminal: self.stdout_is_terminal,
             stdin: Box::new(io::stdin()),
             runner: Box::new(ProcessRunner),
             shell: self.shell.clone(),

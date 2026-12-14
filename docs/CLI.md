@@ -38,6 +38,7 @@ Project secrets without .env files
 | [`smart-env environment protect`](#smart-env-environment-protect) | Protect an environment: never loaded in the shell, other commands ask |
 | [`smart-env environment unprotect`](#smart-env-environment-unprotect) | Stop protecting an environment |
 | [`smart-env use`](#smart-env-use) | Choose the environment of this project directory on this device (smart-env.toml stays as it is); without an argument: show it |
+| [`smart-env export`](#smart-env-export) | Print the environment's variables with their values to stdout, for tools that read files (refuses a terminal without --reveal) |
 | [`smart-env backup create`](#smart-env-backup-create) | Write an encrypted copy of the vault to a new file (no values in plaintext, no device settings) |
 | [`smart-env backup verify`](#smart-env-backup-verify) | Check that a backup is intact and that this device can open it |
 | [`smart-env restore`](#smart-env-restore) | Replace the vault on this device with a backup (shows what changes and asks first) |
@@ -604,6 +605,29 @@ smart-env use [OPTIONS] [ENVIRONMENT]
 smart-env use staging   # this directory, this device
 smart-env use           # show the current choice
 smart-env use --reset   # back to smart-env.toml
+```
+
+## `smart-env export`
+
+Print the environment's variables with their values to stdout, for tools that read files (refuses a terminal without --reveal)
+
+```
+smart-env export [OPTIONS]
+```
+
+| Argument | Description |
+|---|---|
+| `--format <FORMAT>` | Output format (default: dotenv; json with --json) Values: `dotenv`, `json`, `shell`. |
+| `--reveal` | Allow printing values on a terminal |
+| `--include-reserved` | Also export reserved names not allowed with smart-env allow --var |
+
+**Examples**
+
+```sh
+docker run --env-file <(smart-env export) payments-api
+smart-env export --format json | jq -r 'keys[]'
+eval "$(smart-env export --format shell)"
+smart-env export --env prod --reveal > .env.backup
 ```
 
 ## `smart-env backup create`

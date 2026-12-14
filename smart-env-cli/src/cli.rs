@@ -5,8 +5,8 @@ use clap::error::{ContextKind, ContextValue, ErrorKind};
 use clap::{Args, Parser, Subcommand, ValueEnum};
 
 use crate::{
-    CliError, Context, EnvRef, Exit, Interaction, Shell, backup, diff, hook, import, init, lock,
-    projects, reserved, run, setup, status, trust, use_env, variables,
+    CliError, Context, EnvRef, Exit, Interaction, Shell, backup, diff, export, hook, import, init,
+    lock, projects, reserved, run, setup, status, trust, use_env, variables,
 };
 
 /// `smart-env` command line.
@@ -55,6 +55,18 @@ pub enum OnOff {
     On,
     /// Disabled.
     Off,
+}
+
+/// `--format` of `export`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub enum FormatArg {
+    /// `NAME=value` lines, quoted only when needed (docker --env-file reads
+    /// plain values as they are).
+    Dotenv,
+    /// One JSON object `{"NAME": "value"}`.
+    Json,
+    /// `export NAME='value'` lines for sh, bash and zsh.
+    Shell,
 }
 
 /// `--kind` of `environment create`.
@@ -400,6 +412,24 @@ pub enum Command {
         #[arg(long, conflicts_with = "environment")]
         reset: bool,
     },
+    /// Print the environment's variables with their values to stdout, for
+    /// tools that read files (refuses a terminal without --reveal).
+    #[command(after_help = "Examples:
+  docker run --env-file <(smart-env export) payments-api
+  smart-env export --format json | jq -r 'keys[]'
+  eval \"$(smart-env export --format shell)\"
+  smart-env export --env prod --reveal > .env.backup")]
+    Export {
+        /// Output format (default: dotenv; json with --json).
+        #[arg(long, value_enum)]
+        format: Option<FormatArg>,
+        /// Allow printing values on a terminal.
+        #[arg(long)]
+        reveal: bool,
+        /// Also export reserved names not allowed with smart-env allow --var.
+        #[arg(long)]
+        include_reserved: bool,
+    },
     /// Back up the vault, or check a backup.
     Backup {
         /// What to do.
@@ -469,6 +499,7 @@ impl Command {
             Self::Environment { .. } => "environment",
             Self::Use { .. } => "use",
             Self::Diff { .. } => "diff",
+            Self::Export { .. } => "export",
             Self::Backup { .. } => "backup",
             Self::Restore { .. } => "restore",
             Self::Recover { .. } => "recover",
@@ -601,6 +632,23 @@ fn dispatch(
             use_env::use_env(ctx, json, environment.as_deref(), *reset, out)
         }
         Command::Diff { left, right } => diff::diff(ctx, json, left, right, out),
+        Command::Export {
+            format,
+            reveal,
+            include_reserved,
+        } => export::export(
+            ctx,
+            interaction,
+            json,
+            env,
+            export::Options {
+                format: *format,
+                reveal: *reveal,
+                include_reserved: *include_reserved,
+            },
+            out,
+            err,
+        ),
         Command::Backup {
             action: BackupAction::Create { file },
         } => backup::create(ctx, json, file, out),

@@ -212,7 +212,12 @@ fn examples_should_only_use_smart_env_commands_that_exist() {
             let Some(rest) = line.split("smart-env ").nth(1) else {
                 continue;
             };
-            let words: Vec<&str> = rest.split_whitespace().collect();
+            // `<(smart-env export)` and `"$(smart-env export)"` end the
+            // command with shell punctuation, not with part of its name.
+            let words: Vec<&str> = rest
+                .split_whitespace()
+                .map(|word| word.trim_end_matches([')', '"', '\'', '`']))
+                .collect();
             let known = names.iter().any(|known| {
                 let known: Vec<&str> = known.split(' ').skip(1).collect();
                 let typed: Vec<&str> = words

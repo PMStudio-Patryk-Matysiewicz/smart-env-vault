@@ -189,6 +189,20 @@ pub struct EnvironmentInfo {
     /// Never loaded by the shell hook; other commands ask first (F03).
     /// New environments of kind [`EnvKind::Prod`] start protected.
     pub protected: bool,
+    /// How values reach this device (ADR-006).
+    pub access: Access,
+}
+
+/// How an environment's values are used (ADR-006, F11). Stored as data in
+/// `environments.access`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Access {
+    /// Values are decrypted on this device (default).
+    #[default]
+    Direct,
+    /// Values stay behind the zero-knowledge proxy (stage 2.5): never
+    /// revealed, exported or passed by `run`.
+    Proxied,
 }
 
 /// A project of the vault, as listed by [`Vault::projects`].
@@ -769,6 +783,8 @@ impl Vault {
                     name: row.get(1)?,
                     kind: EnvKind::from_db(&row.get::<_, String>(2)?),
                     protected: row.get(3)?,
+                    // F07 red: read `environments.access`.
+                    access: Access::Direct,
                 })
             })?
             .collect::<Result<Vec<_>, _>>()?;

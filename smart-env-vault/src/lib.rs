@@ -35,7 +35,7 @@ pub use secret::{
 };
 pub use store::{KernelKeyringStore, KeyStore, KeychainStore, MemoryStore, PassphraseFileStore};
 pub use vault::{
-    EnvKind, EnvironmentInfo, Event, EventMeta, HISTORY_LIMIT, HistoryEntry, Inject, Member,
-    NewEnvironment, Operation, ProjectInfo, Recipient, RecipientKind, Role, SecretMeta, SetOutcome,
-    Timeline, Undone, Vault, VaultError, VersionMeta,
+    Access, EnvKind, EnvironmentInfo, Event, EventMeta, HISTORY_LIMIT, HistoryEntry, Inject,
+    Member, NewEnvironment, Operation, ProjectInfo, Recipient, RecipientKind, Role, SecretMeta,
+    SetOutcome, Timeline, Undone, Vault, VaultError, VersionMeta,
 };

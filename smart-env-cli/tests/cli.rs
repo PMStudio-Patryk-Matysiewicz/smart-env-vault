@@ -26,6 +26,7 @@ fn smart_env(args: &[&str]) -> Output {
         device_label: "laptop".to_owned(),
         current_dir: Some(dir.path().to_path_buf()),
         terminal: None,
+        stdout_is_terminal: false,
         stdin: Box::new(std::io::empty()),
         runner: Box::new(smart_env_cli::ProcessRunner),
         shell: smart_env_cli::ShellEnv::default(),

@@ -1,9 +1,9 @@
 use rusqlite::{Connection, params};
 use smart_env_vault::{
-    AccountId, Dek, DeviceKey, EnvKind, EnvironmentId, EnvironmentInfo, Event, HISTORY_LIMIT,
-    HistoryEntry, Inject, KeyError, Member, NewEnvironment, Operation, ProjectId, PublicKey,
-    Recipient, RecipientId, RecipientKind, RecoveryKey, Role, SecretError, SecretMeta, SecretValue,
-    SetOutcome, Timeline, Undone, Unwrapper, VarName, Vault, VaultError, WrappedDek,
+    Access, AccountId, Dek, DeviceKey, EnvKind, EnvironmentId, EnvironmentInfo, Event,
+    HISTORY_LIMIT, HistoryEntry, Inject, KeyError, Member, NewEnvironment, Operation, ProjectId,
+    PublicKey, Recipient, RecipientId, RecipientKind, RecoveryKey, Role, SecretError, SecretMeta,
+    SecretValue, SetOutcome, Timeline, Undone, Unwrapper, VarName, Vault, VaultError, WrappedDek,
 };
 use std::path::{Path, PathBuf};
 use tempfile::TempDir;
@@ -1621,19 +1621,22 @@ fn environments_lists_names_and_kinds_sorted_by_name() {
                 id: envs[1],
                 name: "dev".into(),
                 kind: EnvKind::Dev,
-                protected: false
+                protected: false,
+                access: Access::Direct
             },
             EnvironmentInfo {
                 id: envs[0],
                 name: "prod".into(),
                 kind: EnvKind::Prod,
-                protected: true
+                protected: true,
+                access: Access::Direct
             },
             EnvironmentInfo {
                 id: envs[2],
                 name: "qa".into(),
                 kind: EnvKind::Custom,
-                protected: false
+                protected: false,
+                access: Access::Direct
             },
         ]
     );
@@ -1649,6 +1652,21 @@ fn environments_of_unknown_project_is_not_found() {
 }
 
 #[test]
+fn environments_report_proxied_access_from_the_database() {
+    let f = setup();
+    raw(&f.path)
+        .execute(
+            "UPDATE environments SET access = 'proxied' WHERE id = ?1",
+            [&f.env],
+        )
+        .unwrap();
+
+    let envs = f.vault.environments(f.project).unwrap();
+
+    assert_eq!(envs[0].access, Access::Proxied);
+}
+
+#[test]
 fn environments_lists_existing_project() {
     let f = setup();
     assert_eq!(
@@ -1657,7 +1675,8 @@ fn environments_lists_existing_project() {
             id: f.env,
             name: "dev".into(),
             kind: EnvKind::Dev,
-            protected: false
+            protected: false,
+            access: Access::Direct
         }]
     );
 }

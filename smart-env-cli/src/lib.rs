@@ -43,8 +43,8 @@ pub use cli::{
     OnOff, ProjectAction, execute,
 };
 pub use context::{
-    ChildCommand, Clipboard, Context, ProcessRunner, Runner, System, SystemClipboard, Terminal,
-    UNLOCK_TTL,
+    ChildCommand, Clipboard, Context, Environ, ProcessRunner, Runner, System, SystemClipboard,
+    SystemEnviron, Terminal, UNLOCK_TTL,
 };
 pub use dotenv::{Dotenv, DotenvEntry, DotenvError, DotenvWarning};
 pub use env_ref::{EnvRef, EnvRefError};

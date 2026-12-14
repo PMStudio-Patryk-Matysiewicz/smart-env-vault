@@ -135,7 +135,7 @@ fn render(format: FormatArg, variables: &[(String, SecretValue)]) -> Zeroizing<S
 /// A value for a `.env` line, quoted only when needed: plain values stay
 /// as they are, so `docker run --env-file` (which knows no quotes) and the
 /// smart-env parser read them the same.
-fn dotenv_value(value: &str) -> Zeroizing<String> {
+pub(crate) fn dotenv_value(value: &str) -> Zeroizing<String> {
     let plain = !value.contains(['\n', '\r'])
         && value.trim() == value
         && !value.starts_with(['\'', '"', '#'])
@@ -183,7 +183,7 @@ fn reveal_required() -> CliError {
     .with_hint("Redirect the output (smart-env export > FILE, | TOOL) or add --reveal")
 }
 
-fn environment_proxied(target: &Target) -> CliError {
+pub(crate) fn environment_proxied(target: &Target) -> CliError {
     CliError::new(
         "environment_proxied",
         Exit::Access,

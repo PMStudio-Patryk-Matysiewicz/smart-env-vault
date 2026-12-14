@@ -846,37 +846,12 @@ impl Installed {
 /// Adds the hook to the startup file of the user's shell, once, after a
 /// confirmation (or `--yes`).
 pub(crate) fn install(ctx: &mut Context<'_>, interaction: Interaction) -> Installed {
-    let Some(shell) = ctx
-        .shell
-        .shell
-        .as_deref()
-        .and_then(|path| path.to_str())
-        .and_then(Shell::from_path)
-    else {
-        return Installed::UnknownShell;
+    let (shell, file) = match hook_file(&ctx.shell) {
+        HookFile::UnknownShell => return Installed::UnknownShell,
+        HookFile::NoHome { shell, file } => return Installed::Failed { shell, file },
+        HookFile::Present { shell, file } => return Installed::Present { shell, file },
+        HookFile::Missing { shell, file } => (shell, file),
     };
-    let Some(file) = startup_file(shell, &ctx.shell) else {
-        // No home directory to put a startup file in.
-        let name = match shell {
-            Shell::Bash => ".bashrc",
-            Shell::Zsh => ".zshrc",
-            Shell::Fish => "config.fish",
-        };
-        return Installed::Failed {
-            shell,
-            file: PathBuf::from(name),
-        };
-    };
-
-    let mut loaded_from = vec![file.clone()];
-    if shell == Shell::Fish
-        && let Some(config) = fish_config_dir(&ctx.shell)
-    {
-        loaded_from.push(config.join("config.fish"));
-    }
-    if let Some(found) = loaded_from.into_iter().find(|path| loads_hook(path, shell)) {
-        return Installed::Present { shell, file: found };
-    }
 
     let yes = match interaction {
         Interaction::AssumeYes => true,
@@ -896,6 +871,53 @@ pub(crate) fn install(ctx: &mut Context<'_>, interaction: Interaction) -> Instal
     match append_block(&file, &shell.startup_block()) {
         Ok(()) => Installed::Added { shell, file },
         Err(_) => Installed::Failed { shell, file },
+    }
+}
+
+/// Where the user's shell loads the hook from, without changing anything.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum HookFile {
+    /// `$SHELL` is missing or not bash, zsh or fish.
+    UnknownShell,
+    /// No home directory for the startup file (`file` is its bare name).
+    NoHome { shell: Shell, file: PathBuf },
+    /// `file` (the startup file `setup` writes to) does not load the hook.
+    Missing { shell: Shell, file: PathBuf },
+    /// `file` loads the hook (ours or a line added by hand).
+    Present { shell: Shell, file: PathBuf },
+}
+
+/// Finds the startup file of the user's shell and whether it loads the
+/// hook (for fish also its `config.fish`).
+pub(crate) fn hook_file(env: &ShellEnv) -> HookFile {
+    let Some(shell) = env
+        .shell
+        .as_deref()
+        .and_then(|path| path.to_str())
+        .and_then(Shell::from_path)
+    else {
+        return HookFile::UnknownShell;
+    };
+    let Some(file) = startup_file(shell, env) else {
+        let name = match shell {
+            Shell::Bash => ".bashrc",
+            Shell::Zsh => ".zshrc",
+            Shell::Fish => "config.fish",
+        };
+        return HookFile::NoHome {
+            shell,
+            file: PathBuf::from(name),
+        };
+    };
+    let mut loaded_from = vec![file.clone()];
+    if shell == Shell::Fish
+        && let Some(config) = fish_config_dir(env)
+    {
+        loaded_from.push(config.join("config.fish"));
+    }
+    match loaded_from.into_iter().find(|path| loads_hook(path, shell)) {
+        Some(found) => HookFile::Present { shell, file: found },
+        None => HookFile::Missing { shell, file },
     }
 }
 

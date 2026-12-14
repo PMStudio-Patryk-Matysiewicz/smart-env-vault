@@ -31,6 +31,7 @@ fn smart_env(args: &[&str]) -> Output {
         editor: None,
         private_temp_dir: None,
         clipboard: &clipboard,
+        environ: &smart_env_cli::SystemEnviron,
         stdin: Box::new(std::io::empty()),
         runner: Box::new(smart_env_cli::ProcessRunner),
         shell: smart_env_cli::ShellEnv::default(),

@@ -6,6 +6,7 @@
 use std::ffi::OsString;
 use std::io::{self, BufRead, IsTerminal, Read, Write};
 use std::path::PathBuf;
+use std::process::Stdio;
 use std::time::Duration;
 
 use secrecy::{ExposeSecret, SecretString};
@@ -140,21 +141,156 @@ impl SystemClipboard {
 
 impl Clipboard for SystemClipboard {
     fn copy(&self, text: &SecretString) -> io::Result<()> {
-        let _ = text;
-        todo!("copy: SystemClipboard::copy")
+        first_tool(
+            |tool| tool.copy,
+            |command| pipe_in(command, text.expose_secret().as_bytes()),
+        )
     }
 
     fn paste(&self) -> io::Result<Option<SecretString>> {
-        todo!("copy: SystemClipboard::paste")
+        first_tool(
+            |tool| tool.paste,
+            |command| {
+                let output = command
+                    .stdin(Stdio::null())
+                    .stderr(Stdio::null())
+                    .output()?;
+                // wl-paste fails when nothing is copied.
+                if !output.status.success() || output.stdout.is_empty() {
+                    return Ok(None);
+                }
+                let text = String::from_utf8(output.stdout)
+                    .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+                Ok(Some(SecretString::from(text)))
+            },
+        )
     }
 
     fn clear(&self) -> io::Result<()> {
-        todo!("copy: SystemClipboard::clear")
+        first_tool(|tool| tool.clear, |command| pipe_in(command, b""))
     }
 
     fn clear_later(&self, hash: [u8; 32], delay: Duration) -> io::Result<()> {
-        let _ = (hash, delay, &self.executable);
-        todo!("copy: SystemClipboard::clear_later")
+        let executable = self
+            .executable
+            .as_ref()
+            .ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))?;
+        let mut command = std::process::Command::new(executable);
+        command
+            .arg("clipboard-clear")
+            .arg("--after")
+            .arg(delay.as_secs().to_string())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt;
+            // Its own process group: Ctrl-C in the terminal does not stop it.
+            command.process_group(0);
+        }
+        let mut child = command.spawn()?;
+        let digest: String = hash.iter().map(|byte| format!("{byte:02x}")).collect();
+        let mut stdin = child.stdin.take().ok_or(io::ErrorKind::BrokenPipe)?;
+        stdin.write_all(digest.as_bytes())?;
+        // Not waited for: it outlives smart-env by design.
+        Ok(())
+    }
+}
+
+/// One clipboard tool: how to copy, paste and clear with it.
+struct ClipboardTool {
+    copy: &'static [&'static str],
+    paste: &'static [&'static str],
+    clear: &'static [&'static str],
+}
+
+/// The tools for this desktop, in order of preference.
+fn clipboard_tools() -> Vec<ClipboardTool> {
+    if cfg!(target_os = "macos") {
+        return vec![ClipboardTool {
+            copy: &["pbcopy"],
+            paste: &["pbpaste"],
+            clear: &["pbcopy"],
+        }];
+    }
+    let mut tools = Vec::new();
+    if std::env::var_os("WAYLAND_DISPLAY").is_some() {
+        tools.push(ClipboardTool {
+            copy: &["wl-copy"],
+            paste: &["wl-paste", "--no-newline"],
+            clear: &["wl-copy", "--clear"],
+        });
+    }
+    if std::env::var_os("DISPLAY").is_some() {
+        tools.push(ClipboardTool {
+            copy: &["xclip", "-selection", "clipboard", "-in"],
+            paste: &["xclip", "-selection", "clipboard", "-out"],
+            clear: &["xclip", "-selection", "clipboard", "-in"],
+        });
+        tools.push(ClipboardTool {
+            copy: &["xsel", "--clipboard", "--input"],
+            paste: &["xsel", "--clipboard", "--output"],
+            clear: &["xsel", "--clipboard", "--clear"],
+        });
+    }
+    tools
+}
+
+/// Runs `action` with the first tool that is installed; `NotFound` when
+/// none is.
+fn first_tool<T>(
+    argv: impl Fn(&ClipboardTool) -> &'static [&'static str],
+    action: impl Fn(&mut std::process::Command) -> io::Result<T>,
+) -> io::Result<T> {
+    for tool in clipboard_tools() {
+        let argv = argv(&tool);
+        let mut command = std::process::Command::new(argv[0]);
+        command.args(&argv[1..]);
+        match action(&mut command) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            result => return result,
+        }
+    }
+    Err(io::ErrorKind::NotFound.into())
+}
+
+/// Starts `command` with `input` on its stdin and waits for it. Its output
+/// is discarded (wl-copy and xclip stay in the background to serve the
+/// clipboard and must not hold our pipes).
+fn pipe_in(command: &mut std::process::Command, input: &[u8]) -> io::Result<()> {
+    let mut child = command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()?;
+    let mut stdin = child.stdin.take().ok_or(io::ErrorKind::BrokenPipe)?;
+    stdin.write_all(input)?;
+    drop(stdin);
+    let status = child.wait()?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(io::Error::other(format!(
+            "{} failed",
+            command.get_program().to_string_lossy()
+        )))
+    }
+}
+
+/// The variables of the `smart-env` process, inherited from the shell it
+/// was started in: what a program started there directly would see.
+pub trait Environ {
+    /// The value of `name`; `None` when it is not set or not UTF-8.
+    fn var(&self, name: &str) -> Option<SecretString>;
+}
+
+/// The real process environment.
+pub struct SystemEnviron;
+
+impl Environ for SystemEnviron {
+    fn var(&self, name: &str) -> Option<SecretString> {
+        std::env::var(name).ok().map(SecretString::from)
     }
 }
 
@@ -188,6 +324,8 @@ pub struct Context<'a> {
     pub private_temp_dir: Option<PathBuf>,
     /// The clipboard for `copy`.
     pub clipboard: &'a dyn Clipboard,
+    /// The variables this process inherited from the shell, for `dump`.
+    pub environ: &'a dyn Environ,
     /// Standard input, read only on request (`set --stdin`).
     pub stdin: Box<dyn Read + 'a>,
     /// Starts the command of `run`.
@@ -217,6 +355,7 @@ pub struct System {
     editor: Option<OsString>,
     private_temp_dir: Option<PathBuf>,
     clipboard: SystemClipboard,
+    environ: SystemEnviron,
     shell: ShellEnv,
     executable: Option<PathBuf>,
     hook_state: Option<String>,
@@ -246,6 +385,7 @@ impl System {
                 .find_map(|name| std::env::var_os(name).filter(|value| !value.is_empty())),
             private_temp_dir: private_temp_dir(),
             clipboard: SystemClipboard::new(std::env::current_exe().ok()),
+            environ: SystemEnviron,
             shell: ShellEnv::detect(),
             executable: std::env::current_exe().ok(),
             // Empty: the hook is loaded and nothing is active.
@@ -270,6 +410,7 @@ impl System {
             editor: self.editor.clone(),
             private_temp_dir: self.private_temp_dir.clone(),
             clipboard: &self.clipboard,
+            environ: &self.environ,
             stdin: Box::new(io::stdin()),
             runner: Box::new(ProcessRunner),
             shell: self.shell.clone(),

@@ -44,7 +44,7 @@ Project secrets without .env files
 | [`smart-env copy`](#smart-env-copy) | Copy a variable's value to the clipboard; cleared after 30 seconds |
 | [`smart-env completions`](#smart-env-completions) | Shell completion script for smart-env commands and flags |
 | [`smart-env check`](#smart-env-check) | Check the syntax of a .env file without importing it (no values shown) |
-| [`smart-env dump`](#smart-env-dump) | List variables with masked values (--reveal: full values) |
+| [`smart-env dump`](#smart-env-dump) | Show what a process started here gets: each variable with a masked value, whether smart-env run passes it and whether this shell has it |
 | [`smart-env backup create`](#smart-env-backup-create) | Write an encrypted copy of the vault to a new file (no values in plaintext, no device settings) |
 | [`smart-env backup verify`](#smart-env-backup-verify) | Check that a backup is intact and that this device can open it |
 | [`smart-env restore`](#smart-env-restore) | Replace the vault on this device with a backup (shows what changes and asks first) |
@@ -730,22 +730,18 @@ smart-env check config/.env.staging
 
 ## `smart-env dump`
 
-List variables with masked values (--reveal: full values)
+Show what a process started here gets: each variable with a masked value, whether smart-env run passes it and whether this shell has it
 
 ```
 smart-env dump [OPTIONS]
 ```
-
-| Argument | Description |
-|---|---|
-| `--reveal` | Show full values |
 
 **Examples**
 
 ```sh
 smart-env dump
 smart-env dump --env staging --json
-smart-env dump --reveal
+Full values: smart-env export --reveal
 ```
 
 ## `smart-env backup create`

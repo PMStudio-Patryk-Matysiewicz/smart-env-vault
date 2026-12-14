@@ -5,7 +5,9 @@
 pub mod session;
 
 use secrecy::{ExposeSecret, SecretString};
-use smart_env_cli::{ChildCommand, Clipboard, Context, Exit, Runner, ShellEnv, Terminal, execute};
+use smart_env_cli::{
+    ChildCommand, Clipboard, Context, Environ, Exit, Runner, ShellEnv, Terminal, execute,
+};
 use smart_env_vault::{DataPaths, DeviceKey, KeyError, KeyStore, MemoryStore, Vault};
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
@@ -178,6 +180,33 @@ impl Clipboard for MemoryClipboard {
     }
 }
 
+// --- inherited environment ---
+
+/// The variables of the shell `smart-env` was started in (empty by
+/// default).
+#[derive(Default)]
+pub struct MemoryEnviron {
+    pub vars: RefCell<BTreeMap<String, String>>,
+}
+
+impl MemoryEnviron {
+    pub fn set(&self, name: &str, value: &str) {
+        self.vars
+            .borrow_mut()
+            .insert(name.to_owned(), value.to_owned());
+    }
+}
+
+impl Environ for MemoryEnviron {
+    fn var(&self, name: &str) -> Option<SecretString> {
+        self.vars
+            .borrow()
+            .get(name)
+            .cloned()
+            .map(SecretString::from)
+    }
+}
+
 // --- runner ---
 
 /// What `run` started: program, arguments and the added variables.
@@ -251,6 +280,8 @@ pub struct Machine {
     pub private_temp_dir: Option<PathBuf>,
     /// The clipboard for `copy`.
     pub clipboard: MemoryClipboard,
+    /// Variables of the calling shell, for `dump`.
+    pub environ: MemoryEnviron,
     /// `$HOME`: an empty directory next to the data directory.
     pub home: PathBuf,
     /// `$SHELL`; `None` by default, so `setup` installs no hook unless a
@@ -338,6 +369,7 @@ impl Machine {
             editor: None,
             private_temp_dir: Some(runtime),
             clipboard: MemoryClipboard::default(),
+            environ: MemoryEnviron::default(),
             home,
             shell: None,
             zdotdir: None,
@@ -361,6 +393,7 @@ impl Machine {
             editor: self.editor.clone().map(OsString::from),
             private_temp_dir: self.private_temp_dir.clone(),
             clipboard: &self.clipboard,
+            environ: &self.environ,
             stdin: Box::new(io::empty()),
             runner: Box::new(RecordingRunner {
                 launched: Rc::clone(&self.launched),

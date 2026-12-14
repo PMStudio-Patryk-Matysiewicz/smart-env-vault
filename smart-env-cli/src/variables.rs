@@ -556,7 +556,7 @@ fn prompt(ctx: &mut Context<'_>, name: &VarName) -> Result<SecretValue, CliError
 
 // --- helpers ---
 
-fn parse_name(name: &str) -> Result<VarName, CliError> {
+pub(crate) fn parse_name(name: &str) -> Result<VarName, CliError> {
     VarName::parse(name).map_err(|error| VaultError::Secret(error).into())
 }
 
@@ -600,7 +600,7 @@ fn inject_str(inject: Inject) -> &'static str {
 }
 
 /// The target's warnings plus the reserved-name warning for `reserved`.
-fn warnings(target: &Target, reserved: Option<&VarName>) -> Vec<String> {
+pub(crate) fn warnings(target: &Target, reserved: Option<&VarName>) -> Vec<String> {
     let mut warnings = target.warnings.clone();
     if let Some(name) = reserved {
         warnings.push(format!(
@@ -640,7 +640,7 @@ fn value_required(name: &VarName) -> CliError {
     .with_hint(format!("Pipe the value: … | smart-env set {name} --stdin"))
 }
 
-fn empty_value(name: &VarName) -> CliError {
+pub(crate) fn empty_value(name: &VarName) -> CliError {
     CliError::new(
         "empty_value",
         Exit::Usage,
@@ -651,7 +651,7 @@ fn empty_value(name: &VarName) -> CliError {
     ))
 }
 
-fn value_not_utf8() -> CliError {
+pub(crate) fn value_not_utf8() -> CliError {
     CliError::new(
         "value_not_utf8",
         Exit::Usage,

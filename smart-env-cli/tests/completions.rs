@@ -28,7 +28,12 @@ COMP_LINE="${{COMP_WORDS[*]}}"
 COMP_POINT=${{#COMP_LINE}}
 "$function" smart-env "${{COMP_WORDS[$COMP_CWORD]}}" "${{COMP_WORDS[$COMP_CWORD-1]}}"
 printf '%s\n' "${{COMPREPLY[@]}}""#,
-        words = words.join(" "),
+        // Quoted, so an empty word being completed stays a word.
+        words = words
+            .iter()
+            .map(|word| format!("'{word}'"))
+            .collect::<Vec<_>>()
+            .join(" "),
         cword = words.len() - 1,
     );
     let output = clean_env(&mut Command::new("bash"))

@@ -480,16 +480,13 @@ pub enum Command {
         /// The .env file (default: .env in this directory).
         file: Option<std::path::PathBuf>,
     },
-    /// List variables with masked values (--reveal: full values).
+    /// Show what a process started here gets: each variable with a masked
+    /// value, whether smart-env run passes it and whether this shell has it.
     #[command(after_help = "Examples:
   smart-env dump
   smart-env dump --env staging --json
-  smart-env dump --reveal")]
-    Dump {
-        /// Show full values.
-        #[arg(long)]
-        reveal: bool,
-    },
+Full values: smart-env export --reveal")]
+    Dump,
     /// Back up the vault, or check a backup.
     Backup {
         /// What to do.
@@ -566,7 +563,7 @@ impl Command {
             Self::ClipboardClear { .. } => "clipboard-clear",
             Self::Completions { .. } => "completions",
             Self::Check { .. } => "check",
-            Self::Dump { .. } => "dump",
+            Self::Dump => "dump",
             Self::Backup { .. } => "backup",
             Self::Restore { .. } => "restore",
             Self::Recover { .. } => "recover",
@@ -722,7 +719,7 @@ fn dispatch(
         Command::ClipboardClear { after } => copy::clipboard_clear(ctx, *after),
         Command::Completions { shell } => completions::completions(*shell, out),
         Command::Check { file } => check::check(ctx, json, file.as_deref(), out),
-        Command::Dump { reveal } => dump::dump(ctx, interaction, json, env, *reveal, out),
+        Command::Dump => dump::dump(ctx, json, env, out),
         Command::Backup {
             action: BackupAction::Create { file },
         } => backup::create(ctx, json, file, out),

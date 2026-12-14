@@ -80,6 +80,17 @@ pub enum VaultError {
     /// new DEK for; add one with [`Vault::add_recipient`] first.
     #[error("vault has no active recipients")]
     NoRecipients,
+    /// [`Vault::backup`] found something at the target path and left it
+    /// untouched.
+    #[error("backup file already exists")]
+    BackupExists,
+    /// The file is not a smart-env backup or is damaged (not SQLite,
+    /// truncated, failed integrity check, no `backup_info`).
+    #[error("not a smart-env backup or the backup is damaged")]
+    BackupCorrupted,
+    /// The backup has an unknown format version or a newer vault schema.
+    #[error("unsupported backup format")]
+    UnsupportedBackup,
     /// Key error, e.g. [`KeyError::Unwrap`] when the key cannot open the environment DEK.
     #[error(transparent)]
     Key(#[from] KeyError),

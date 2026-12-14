@@ -5,8 +5,8 @@ use clap::error::{ContextKind, ContextValue, ErrorKind};
 use clap::{Args, Parser, Subcommand, ValueEnum};
 
 use crate::{
-    CliError, Context, EnvRef, Exit, Interaction, Shell, diff, hook, import, init, lock, projects,
-    reserved, run, setup, status, trust, use_env, variables,
+    CliError, Context, EnvRef, Exit, Interaction, Shell, backup, diff, hook, import, init, lock,
+    projects, reserved, run, setup, status, trust, use_env, variables,
 };
 
 /// `smart-env` command line.
@@ -171,6 +171,27 @@ pub enum EnvironmentAction {
         /// `<environment>` or `<project>/<environment>`.
         #[arg(value_name = "[PROJECT/]ENVIRONMENT")]
         environment: EnvRef,
+    },
+}
+
+/// `smart-env backup ...`.
+#[derive(Debug, Subcommand)]
+pub enum BackupAction {
+    /// Write an encrypted copy of the vault to a new file (no values in
+    /// plaintext, no device settings).
+    #[command(after_help = "Examples:
+  smart-env backup create ~/backups/smart-env.backup
+  smart-env backup create ~/backups/smart-env.backup --json")]
+    Create {
+        /// The backup file to create; an existing file is never overwritten.
+        file: std::path::PathBuf,
+    },
+    /// Check that a backup is intact and that this device can open it.
+    #[command(after_help = "Examples:
+  smart-env backup verify ~/backups/smart-env.backup")]
+    Verify {
+        /// The backup file.
+        file: std::path::PathBuf,
     },
 }
 
@@ -379,6 +400,33 @@ pub enum Command {
         #[arg(long, conflicts_with = "environment")]
         reset: bool,
     },
+    /// Back up the vault, or check a backup.
+    Backup {
+        /// What to do.
+        #[command(subcommand)]
+        action: BackupAction,
+    },
+    /// Replace the vault on this device with a backup (shows what changes
+    /// and asks first).
+    #[command(after_help = "Examples:
+  smart-env restore ~/backups/smart-env.backup --dry-run   # only show what changes
+  smart-env restore ~/backups/smart-env.backup
+  smart-env restore ~/backups/smart-env.backup --yes")]
+    Restore {
+        /// The backup file.
+        file: std::path::PathBuf,
+        /// Only show what would change.
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// On a new machine: bring back the vault from a backup with your
+    /// recovery key.
+    #[command(after_help = "Examples:
+  smart-env recover ~/backups/smart-env.backup   # asks for the recovery key")]
+    Recover {
+        /// The backup file.
+        file: std::path::PathBuf,
+    },
     /// Compare two environments by name and value, without printing values.
     #[command(after_help = "Examples:
   smart-env diff dev prod
@@ -421,6 +469,9 @@ impl Command {
             Self::Environment { .. } => "environment",
             Self::Use { .. } => "use",
             Self::Diff { .. } => "diff",
+            Self::Backup { .. } => "backup",
+            Self::Restore { .. } => "restore",
+            Self::Recover { .. } => "recover",
         }
     }
 }
@@ -550,6 +601,16 @@ fn dispatch(
             use_env::use_env(ctx, json, environment.as_deref(), *reset, out)
         }
         Command::Diff { left, right } => diff::diff(ctx, json, left, right, out),
+        Command::Backup {
+            action: BackupAction::Create { file },
+        } => backup::create(ctx, json, file, out),
+        Command::Backup {
+            action: BackupAction::Verify { file },
+        } => backup::verify(ctx, json, file, out),
+        Command::Restore { file, dry_run } => {
+            backup::restore(ctx, interaction, json, file, *dry_run, out)
+        }
+        Command::Recover { file } => backup::recover(ctx, json, file, out),
     }
 }
 

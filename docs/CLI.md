@@ -38,6 +38,10 @@ Project secrets without .env files
 | [`smart-env environment protect`](#smart-env-environment-protect) | Protect an environment: never loaded in the shell, other commands ask |
 | [`smart-env environment unprotect`](#smart-env-environment-unprotect) | Stop protecting an environment |
 | [`smart-env use`](#smart-env-use) | Choose the environment of this project directory on this device (smart-env.toml stays as it is); without an argument: show it |
+| [`smart-env backup create`](#smart-env-backup-create) | Write an encrypted copy of the vault to a new file (no values in plaintext, no device settings) |
+| [`smart-env backup verify`](#smart-env-backup-verify) | Check that a backup is intact and that this device can open it |
+| [`smart-env restore`](#smart-env-restore) | Replace the vault on this device with a backup (shows what changes and asks first) |
+| [`smart-env recover`](#smart-env-recover) | On a new machine: bring back the vault from a backup with your recovery key |
 | [`smart-env diff`](#smart-env-diff) | Compare two environments by name and value, without printing values |
 
 ## Global options
@@ -600,6 +604,82 @@ smart-env use [OPTIONS] [ENVIRONMENT]
 smart-env use staging   # this directory, this device
 smart-env use           # show the current choice
 smart-env use --reset   # back to smart-env.toml
+```
+
+## `smart-env backup create`
+
+Write an encrypted copy of the vault to a new file (no values in plaintext, no device settings)
+
+```
+smart-env backup create [OPTIONS] <FILE>
+```
+
+| Argument | Description |
+|---|---|
+| `<FILE>` | The backup file to create; an existing file is never overwritten |
+
+**Examples**
+
+```sh
+smart-env backup create ~/backups/smart-env.backup
+smart-env backup create ~/backups/smart-env.backup --json
+```
+
+## `smart-env backup verify`
+
+Check that a backup is intact and that this device can open it
+
+```
+smart-env backup verify [OPTIONS] <FILE>
+```
+
+| Argument | Description |
+|---|---|
+| `<FILE>` | The backup file |
+
+**Examples**
+
+```sh
+smart-env backup verify ~/backups/smart-env.backup
+```
+
+## `smart-env restore`
+
+Replace the vault on this device with a backup (shows what changes and asks first)
+
+```
+smart-env restore [OPTIONS] <FILE>
+```
+
+| Argument | Description |
+|---|---|
+| `<FILE>` | The backup file |
+| `--dry-run` | Only show what would change |
+
+**Examples**
+
+```sh
+smart-env restore ~/backups/smart-env.backup --dry-run   # only show what changes
+smart-env restore ~/backups/smart-env.backup
+smart-env restore ~/backups/smart-env.backup --yes
+```
+
+## `smart-env recover`
+
+On a new machine: bring back the vault from a backup with your recovery key
+
+```
+smart-env recover [OPTIONS] <FILE>
+```
+
+| Argument | Description |
+|---|---|
+| `<FILE>` | The backup file |
+
+**Examples**
+
+```sh
+smart-env recover ~/backups/smart-env.backup   # asks for the recovery key
 ```
 
 ## `smart-env diff`

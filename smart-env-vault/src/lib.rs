@@ -11,6 +11,7 @@
 //! Entry point: [`Vault`]. The database holds only ciphertext and wrapped keys.
 #![forbid(unsafe_code)]
 
+mod backup;
 mod data;
 mod dek;
 mod device;
@@ -21,6 +22,7 @@ mod secret;
 mod store;
 mod vault;
 
+pub use backup::{BACKUP_FORMAT, Backup, BackupSummary, EnvironmentDiff, Presence, VariableDiff};
 pub use data::{DataPaths, DataPathsError, StateStore, TrustDecision, VarConsent};
 pub use dek::{Dek, Unwrapper, WrappedDek};
 pub use device::{DeviceKey, PublicKey, SigningPublicKey};

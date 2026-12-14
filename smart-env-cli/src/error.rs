@@ -210,6 +210,24 @@ impl From<VaultError> for CliError {
                 "The file is not a smart-env vault or comes from a newer version.".to_owned(),
                 "Update smart-env or check: smart-env doctor",
             ),
+            VaultError::BackupExists => (
+                "backup_exists",
+                Conflict,
+                "A file already exists at this path; it was not overwritten.".to_owned(),
+                "Choose a new file name",
+            ),
+            VaultError::BackupCorrupted => (
+                "backup_corrupted",
+                Failure,
+                "The file is not a smart-env backup or the backup is damaged.".to_owned(),
+                "Use another backup; check it first: smart-env backup verify FILE",
+            ),
+            VaultError::UnsupportedBackup => (
+                "backup_unsupported",
+                Failure,
+                "The backup comes from a newer version of smart-env.".to_owned(),
+                "Update smart-env and try again",
+            ),
             VaultError::NoRecipients => (
                 "no_recipients",
                 Failure,

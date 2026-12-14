@@ -5,6 +5,7 @@
 //! CLI is testable in-process.
 #![forbid(unsafe_code)]
 
+mod backup;
 mod cli;
 mod context;
 mod diff;
@@ -31,7 +32,8 @@ mod use_env;
 mod variables;
 
 pub use cli::{
-    Cli, Command, EnvironmentAction, GlobalArgs, InjectArg, KindArg, OnOff, ProjectAction, execute,
+    BackupAction, Cli, Command, EnvironmentAction, GlobalArgs, InjectArg, KindArg, OnOff,
+    ProjectAction, execute,
 };
 pub use context::{ChildCommand, Context, ProcessRunner, Runner, System, Terminal, UNLOCK_TTL};
 pub use dotenv::{Dotenv, DotenvEntry, DotenvError, DotenvWarning};

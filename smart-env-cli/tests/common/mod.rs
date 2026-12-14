@@ -5,7 +5,7 @@
 pub mod session;
 
 use secrecy::{ExposeSecret, SecretString};
-use smart_env_cli::{ChildCommand, Context, Exit, Runner, ShellEnv, Terminal, execute};
+use smart_env_cli::{ChildCommand, Clipboard, Context, Exit, Runner, ShellEnv, Terminal, execute};
 use smart_env_vault::{DataPaths, DeviceKey, KeyError, KeyStore, MemoryStore, Vault};
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
@@ -14,6 +14,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::rc::Rc;
+use std::time::Duration;
 use tempfile::TempDir;
 
 // --- terminal ---
@@ -130,6 +131,53 @@ impl KeyStore for FailingSaveStore {
     }
 }
 
+// --- clipboard ---
+
+/// A clipboard in memory: what is on it, and every request to clear it
+/// later. `unavailable` makes every call fail like a desktop without a
+/// clipboard tool.
+#[derive(Default)]
+pub struct MemoryClipboard {
+    pub content: RefCell<Option<String>>,
+    pub clear_requests: RefCell<Vec<([u8; 32], Duration)>>,
+    pub unavailable: Cell<bool>,
+}
+
+impl MemoryClipboard {
+    fn check(&self) -> io::Result<()> {
+        if self.unavailable.get() {
+            Err(io::ErrorKind::NotFound.into())
+        } else {
+            Ok(())
+        }
+    }
+}
+
+impl Clipboard for MemoryClipboard {
+    fn copy(&self, text: &SecretString) -> io::Result<()> {
+        self.check()?;
+        *self.content.borrow_mut() = Some(text.expose_secret().to_owned());
+        Ok(())
+    }
+
+    fn paste(&self) -> io::Result<Option<SecretString>> {
+        self.check()?;
+        Ok(self.content.borrow().clone().map(SecretString::from))
+    }
+
+    fn clear(&self) -> io::Result<()> {
+        self.check()?;
+        *self.content.borrow_mut() = None;
+        Ok(())
+    }
+
+    fn clear_later(&self, hash: [u8; 32], delay: Duration) -> io::Result<()> {
+        self.check()?;
+        self.clear_requests.borrow_mut().push((hash, delay));
+        Ok(())
+    }
+}
+
 // --- runner ---
 
 /// What `run` started: program, arguments and the added variables.
@@ -193,6 +241,16 @@ pub struct Machine {
     pub child: Cell<ChildResult>,
     /// Whether stdout is a terminal (default: no, as in a pipe).
     pub stdout_terminal: bool,
+    /// `SMART_ENV_HOOK_STATE` of the calling shell; `None`: the hook is not
+    /// loaded there.
+    pub hook_state: Option<String>,
+    /// `$VISUAL` / `$EDITOR` for `edit`.
+    pub editor: Option<String>,
+    /// Private temporary directory for `edit` (default: an empty `0700`
+    /// directory `runtime` next to the data directory).
+    pub private_temp_dir: Option<PathBuf>,
+    /// The clipboard for `copy`.
+    pub clipboard: MemoryClipboard,
     /// `$HOME`: an empty directory next to the data directory.
     pub home: PathBuf,
     /// `$SHELL`; `None` by default, so `setup` installs no hook unless a
@@ -251,6 +309,12 @@ impl Machine {
         std::fs::create_dir(&project).unwrap();
         let home = dir.path().join("home");
         std::fs::create_dir(&home).unwrap();
+        let runtime = dir.path().join("runtime");
+        std::fs::create_dir(&runtime).unwrap();
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&runtime, std::fs::Permissions::from_mode(0o700)).unwrap();
+        }
         let bin = dir.path().join("bin dir's");
         std::fs::create_dir(&bin).unwrap();
         let executable = bin.join("smart-env");
@@ -270,6 +334,10 @@ impl Machine {
             launched: Rc::default(),
             child: Cell::new(ChildResult::Exit(0)),
             stdout_terminal: false,
+            hook_state: None,
+            editor: None,
+            private_temp_dir: Some(runtime),
+            clipboard: MemoryClipboard::default(),
             home,
             shell: None,
             zdotdir: None,
@@ -290,6 +358,9 @@ impl Machine {
             current_dir: Some(self.project.clone()),
             terminal,
             stdout_is_terminal: self.stdout_terminal,
+            editor: self.editor.clone().map(OsString::from),
+            private_temp_dir: self.private_temp_dir.clone(),
+            clipboard: &self.clipboard,
             stdin: Box::new(io::empty()),
             runner: Box::new(RecordingRunner {
                 launched: Rc::clone(&self.launched),
@@ -304,7 +375,7 @@ impl Machine {
                 macos: self.macos,
             },
             executable: Some(self.executable.clone()),
-            hook_state: None,
+            hook_state: self.hook_state.clone(),
         }
     }
 

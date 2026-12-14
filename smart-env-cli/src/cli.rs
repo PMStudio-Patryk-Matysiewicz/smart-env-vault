@@ -5,8 +5,9 @@ use clap::error::{ContextKind, ContextValue, ErrorKind};
 use clap::{Args, Parser, Subcommand, ValueEnum};
 
 use crate::{
-    CliError, Context, EnvRef, Exit, Interaction, Shell, backup, diff, export, hook, import, init,
-    lock, projects, reserved, run, setup, status, trust, use_env, variables,
+    CliError, Context, EnvRef, Exit, Interaction, Shell, backup, check, completions, copy, diff,
+    doctor, dump, edit, export, hook, import, init, lock, projects, reserved, run, setup, status,
+    trust, use_env, variables,
 };
 
 /// `smart-env` command line.
@@ -430,6 +431,65 @@ pub enum Command {
         #[arg(long)]
         include_reserved: bool,
     },
+    /// Find what does not work on this device and how to fix it (data,
+    /// keys, shell hook, project, plaintext left behind).
+    #[command(after_help = "Examples:
+  smart-env doctor
+  smart-env doctor --json")]
+    Doctor,
+    /// Edit a variable's value in your editor ($VISUAL / $EDITOR); the file
+    /// stays in memory-backed storage and is removed afterwards.
+    #[command(after_help = "Examples:
+  smart-env edit DATABASE_URL
+  EDITOR=nano smart-env edit TLS_CERT --env prod")]
+    Edit {
+        /// Variable name.
+        name: String,
+    },
+    /// Copy a variable's value to the clipboard; cleared after 30 seconds.
+    #[command(after_help = "Examples:
+  smart-env copy STRIPE_KEY
+  smart-env copy DATABASE_URL --env staging")]
+    Copy {
+        /// Variable name.
+        name: String,
+    },
+    /// Clears the clipboard later if it still holds the copied value (run
+    /// by `copy` in the background; the value's SHA-256 comes on stdin).
+    #[command(name = "clipboard-clear", hide = true)]
+    ClipboardClear {
+        /// Seconds to wait first.
+        #[arg(long, default_value_t = 30)]
+        after: u64,
+    },
+    /// Shell completion script for smart-env commands and flags.
+    #[command(after_help = "Examples:
+  smart-env completions bash > ~/.local/share/bash-completion/completions/smart-env
+  smart-env completions zsh > \"${fpath[1]}/_smart-env\"
+  smart-env completions fish > ~/.config/fish/completions/smart-env.fish")]
+    Completions {
+        /// Shell to print the script for.
+        #[arg(value_enum)]
+        shell: Shell,
+    },
+    /// Check the syntax of a .env file without importing it (no values shown).
+    #[command(after_help = "Examples:
+  smart-env check
+  smart-env check config/.env.staging")]
+    Check {
+        /// The .env file (default: .env in this directory).
+        file: Option<std::path::PathBuf>,
+    },
+    /// List variables with masked values (--reveal: full values).
+    #[command(after_help = "Examples:
+  smart-env dump
+  smart-env dump --env staging --json
+  smart-env dump --reveal")]
+    Dump {
+        /// Show full values.
+        #[arg(long)]
+        reveal: bool,
+    },
     /// Back up the vault, or check a backup.
     Backup {
         /// What to do.
@@ -500,6 +560,13 @@ impl Command {
             Self::Use { .. } => "use",
             Self::Diff { .. } => "diff",
             Self::Export { .. } => "export",
+            Self::Doctor => "doctor",
+            Self::Edit { .. } => "edit",
+            Self::Copy { .. } => "copy",
+            Self::ClipboardClear { .. } => "clipboard-clear",
+            Self::Completions { .. } => "completions",
+            Self::Check { .. } => "check",
+            Self::Dump { .. } => "dump",
             Self::Backup { .. } => "backup",
             Self::Restore { .. } => "restore",
             Self::Recover { .. } => "recover",
@@ -649,6 +716,13 @@ fn dispatch(
             out,
             err,
         ),
+        Command::Doctor => doctor::doctor(ctx, json, out),
+        Command::Edit { name } => edit::edit(ctx, interaction, json, env, name, out),
+        Command::Copy { name } => copy::copy(ctx, interaction, json, env, name, out),
+        Command::ClipboardClear { after } => copy::clipboard_clear(ctx, *after),
+        Command::Completions { shell } => completions::completions(*shell, out),
+        Command::Check { file } => check::check(ctx, json, file.as_deref(), out),
+        Command::Dump { reveal } => dump::dump(ctx, interaction, json, env, *reveal, out),
         Command::Backup {
             action: BackupAction::Create { file },
         } => backup::create(ctx, json, file, out),

@@ -39,6 +39,12 @@ Project secrets without .env files
 | [`smart-env environment unprotect`](#smart-env-environment-unprotect) | Stop protecting an environment |
 | [`smart-env use`](#smart-env-use) | Choose the environment of this project directory on this device (smart-env.toml stays as it is); without an argument: show it |
 | [`smart-env export`](#smart-env-export) | Print the environment's variables with their values to stdout, for tools that read files (refuses a terminal without --reveal) |
+| [`smart-env doctor`](#smart-env-doctor) | Find what does not work on this device and how to fix it (data, keys, shell hook, project, plaintext left behind) |
+| [`smart-env edit`](#smart-env-edit) | Edit a variable's value in your editor ($VISUAL / $EDITOR); the file stays in memory-backed storage and is removed afterwards |
+| [`smart-env copy`](#smart-env-copy) | Copy a variable's value to the clipboard; cleared after 30 seconds |
+| [`smart-env completions`](#smart-env-completions) | Shell completion script for smart-env commands and flags |
+| [`smart-env check`](#smart-env-check) | Check the syntax of a .env file without importing it (no values shown) |
+| [`smart-env dump`](#smart-env-dump) | List variables with masked values (--reveal: full values) |
 | [`smart-env backup create`](#smart-env-backup-create) | Write an encrypted copy of the vault to a new file (no values in plaintext, no device settings) |
 | [`smart-env backup verify`](#smart-env-backup-verify) | Check that a backup is intact and that this device can open it |
 | [`smart-env restore`](#smart-env-restore) | Replace the vault on this device with a backup (shows what changes and asks first) |
@@ -628,6 +634,118 @@ docker run --env-file <(smart-env export) payments-api
 smart-env export --format json | jq -r 'keys[]'
 eval "$(smart-env export --format shell)"
 smart-env export --env prod --reveal > .env.backup
+```
+
+## `smart-env doctor`
+
+Find what does not work on this device and how to fix it (data, keys, shell hook, project, plaintext left behind)
+
+```
+smart-env doctor [OPTIONS]
+```
+
+**Examples**
+
+```sh
+smart-env doctor
+smart-env doctor --json
+```
+
+## `smart-env edit`
+
+Edit a variable's value in your editor ($VISUAL / $EDITOR); the file stays in memory-backed storage and is removed afterwards
+
+```
+smart-env edit [OPTIONS] <NAME>
+```
+
+| Argument | Description |
+|---|---|
+| `<NAME>` | Variable name |
+
+**Examples**
+
+```sh
+smart-env edit DATABASE_URL
+EDITOR=nano smart-env edit TLS_CERT --env prod
+```
+
+## `smart-env copy`
+
+Copy a variable's value to the clipboard; cleared after 30 seconds
+
+```
+smart-env copy [OPTIONS] <NAME>
+```
+
+| Argument | Description |
+|---|---|
+| `<NAME>` | Variable name |
+
+**Examples**
+
+```sh
+smart-env copy STRIPE_KEY
+smart-env copy DATABASE_URL --env staging
+```
+
+## `smart-env completions`
+
+Shell completion script for smart-env commands and flags
+
+```
+smart-env completions [OPTIONS] <SHELL>
+```
+
+| Argument | Description |
+|---|---|
+| `<SHELL>` | Shell to print the script for Values: `bash`, `zsh`, `fish`. |
+
+**Examples**
+
+```sh
+smart-env completions bash > ~/.local/share/bash-completion/completions/smart-env
+smart-env completions zsh > "${fpath[1]}/_smart-env"
+smart-env completions fish > ~/.config/fish/completions/smart-env.fish
+```
+
+## `smart-env check`
+
+Check the syntax of a .env file without importing it (no values shown)
+
+```
+smart-env check [OPTIONS] [FILE]
+```
+
+| Argument | Description |
+|---|---|
+| `[FILE]` | The .env file (default: .env in this directory) |
+
+**Examples**
+
+```sh
+smart-env check
+smart-env check config/.env.staging
+```
+
+## `smart-env dump`
+
+List variables with masked values (--reveal: full values)
+
+```
+smart-env dump [OPTIONS]
+```
+
+| Argument | Description |
+|---|---|
+| `--reveal` | Show full values |
+
+**Examples**
+
+```sh
+smart-env dump
+smart-env dump --env staging --json
+smart-env dump --reveal
 ```
 
 ## `smart-env backup create`

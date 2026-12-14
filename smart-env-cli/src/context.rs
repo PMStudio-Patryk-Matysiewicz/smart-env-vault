@@ -98,6 +98,66 @@ impl Runner for ProcessRunner {
     }
 }
 
+/// The system clipboard, for `copy`.
+pub trait Clipboard {
+    /// Puts `text` on the clipboard.
+    ///
+    /// # Errors
+    /// `NotFound` when no clipboard tool is available; other I/O errors.
+    fn copy(&self, text: &SecretString) -> io::Result<()>;
+    /// What the clipboard holds now; `None` when it is empty.
+    ///
+    /// # Errors
+    /// As [`Clipboard::copy`].
+    fn paste(&self) -> io::Result<Option<SecretString>>;
+    /// Empties the clipboard.
+    ///
+    /// # Errors
+    /// As [`Clipboard::copy`].
+    fn clear(&self) -> io::Result<()>;
+    /// Empties the clipboard after `delay`, in the background, if it still
+    /// holds the text whose SHA-256 is `hash`.
+    ///
+    /// # Errors
+    /// The background task could not be started.
+    fn clear_later(&self, hash: [u8; 32], delay: Duration) -> io::Result<()>;
+}
+
+/// The clipboard of the desktop: `wl-copy` / `wl-paste` (Wayland), `xclip`
+/// or `xsel` (X11), `pbcopy` / `pbpaste` (macOS). Clearing later runs
+/// `smart-env clipboard-clear` in the background.
+pub struct SystemClipboard {
+    executable: Option<PathBuf>,
+}
+
+impl SystemClipboard {
+    /// `executable`: this `smart-env` binary, started in the background to
+    /// clear the clipboard later.
+    pub fn new(executable: Option<PathBuf>) -> Self {
+        Self { executable }
+    }
+}
+
+impl Clipboard for SystemClipboard {
+    fn copy(&self, text: &SecretString) -> io::Result<()> {
+        let _ = text;
+        todo!("copy: SystemClipboard::copy")
+    }
+
+    fn paste(&self) -> io::Result<Option<SecretString>> {
+        todo!("copy: SystemClipboard::paste")
+    }
+
+    fn clear(&self) -> io::Result<()> {
+        todo!("copy: SystemClipboard::clear")
+    }
+
+    fn clear_later(&self, hash: [u8; 32], delay: Duration) -> io::Result<()> {
+        let _ = (hash, delay, &self.executable);
+        todo!("copy: SystemClipboard::clear_later")
+    }
+}
+
 /// Everything a command may use besides its arguments.
 pub struct Context<'a> {
     /// Data directory (`vault.db`, `state.db`); `None` if the system did not
@@ -120,6 +180,14 @@ pub struct Context<'a> {
     /// Whether stdout is a terminal: `export` refuses to print values there
     /// without `--reveal`.
     pub stdout_is_terminal: bool,
+    /// The editor for `edit` (`$VISUAL`, else `$EDITOR`); `None`: `vi`.
+    pub editor: Option<OsString>,
+    /// A directory only this user can read, in memory if possible
+    /// (`$XDG_RUNTIME_DIR`; `$TMPDIR` on macOS), for the file of `edit`;
+    /// `None` when there is none.
+    pub private_temp_dir: Option<PathBuf>,
+    /// The clipboard for `copy`.
+    pub clipboard: &'a dyn Clipboard,
     /// Standard input, read only on request (`set --stdin`).
     pub stdin: Box<dyn Read + 'a>,
     /// Starts the command of `run`.
@@ -146,6 +214,9 @@ pub struct System {
     current_dir: Option<PathBuf>,
     terminal: Option<StdTerminal>,
     stdout_is_terminal: bool,
+    editor: Option<OsString>,
+    private_temp_dir: Option<PathBuf>,
+    clipboard: SystemClipboard,
     shell: ShellEnv,
     executable: Option<PathBuf>,
     hook_state: Option<String>,
@@ -170,6 +241,11 @@ impl System {
             terminal: (io::stdin().is_terminal() && io::stderr().is_terminal())
                 .then_some(StdTerminal),
             stdout_is_terminal: io::stdout().is_terminal(),
+            editor: ["VISUAL", "EDITOR"]
+                .into_iter()
+                .find_map(|name| std::env::var_os(name).filter(|value| !value.is_empty())),
+            private_temp_dir: private_temp_dir(),
+            clipboard: SystemClipboard::new(std::env::current_exe().ok()),
             shell: ShellEnv::detect(),
             executable: std::env::current_exe().ok(),
             // Empty: the hook is loaded and nothing is active.
@@ -191,6 +267,9 @@ impl System {
                 .as_mut()
                 .map(|terminal| terminal as &mut dyn Terminal),
             stdout_is_terminal: self.stdout_is_terminal,
+            editor: self.editor.clone(),
+            private_temp_dir: self.private_temp_dir.clone(),
+            clipboard: &self.clipboard,
             stdin: Box::new(io::stdin()),
             runner: Box::new(ProcessRunner),
             shell: self.shell.clone(),
@@ -198,6 +277,23 @@ impl System {
             hook_state: self.hook_state.clone(),
         }
     }
+}
+
+/// `$XDG_RUNTIME_DIR` (tmpfs, owner only); on macOS `$TMPDIR`, a
+/// per-user directory.
+fn private_temp_dir() -> Option<PathBuf> {
+    let var = |name: &str| {
+        std::env::var_os(name)
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from)
+    };
+    var("XDG_RUNTIME_DIR").or_else(|| {
+        if cfg!(target_os = "macos") {
+            var("TMPDIR")
+        } else {
+            None
+        }
+    })
 }
 
 /// stderr for showing, stdin for answers.

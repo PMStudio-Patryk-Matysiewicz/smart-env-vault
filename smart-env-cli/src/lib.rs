@@ -6,10 +6,16 @@
 #![forbid(unsafe_code)]
 
 mod backup;
+mod check;
 mod cli;
+mod completions;
 mod context;
+mod copy;
 mod diff;
+mod doctor;
 mod dotenv;
+mod dump;
+mod edit;
 mod env_ref;
 mod error;
 mod exit;
@@ -36,7 +42,10 @@ pub use cli::{
     BackupAction, Cli, Command, EnvironmentAction, FormatArg, GlobalArgs, InjectArg, KindArg,
     OnOff, ProjectAction, execute,
 };
-pub use context::{ChildCommand, Context, ProcessRunner, Runner, System, Terminal, UNLOCK_TTL};
+pub use context::{
+    ChildCommand, Clipboard, Context, ProcessRunner, Runner, System, SystemClipboard, Terminal,
+    UNLOCK_TTL,
+};
 pub use dotenv::{Dotenv, DotenvEntry, DotenvError, DotenvWarning};
 pub use env_ref::{EnvRef, EnvRefError};
 pub use error::CliError;

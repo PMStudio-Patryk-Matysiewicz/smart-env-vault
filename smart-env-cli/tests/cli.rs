@@ -18,6 +18,7 @@ fn smart_env(args: &[&str]) -> Output {
     let dir = tempfile::TempDir::new().unwrap();
     let keys = MemoryStore::default();
     let session = MemoryStore::default();
+    let clipboard = smart_env_cli::SystemClipboard::new(None);
     let mut ctx = Context {
         data: Some(DataPaths::from_root(dir.path().join("smart-env"))),
         keys: &keys,
@@ -27,6 +28,9 @@ fn smart_env(args: &[&str]) -> Output {
         current_dir: Some(dir.path().to_path_buf()),
         terminal: None,
         stdout_is_terminal: false,
+        editor: None,
+        private_temp_dir: None,
+        clipboard: &clipboard,
         stdin: Box::new(std::io::empty()),
         runner: Box::new(smart_env_cli::ProcessRunner),
         shell: smart_env_cli::ShellEnv::default(),

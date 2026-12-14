@@ -29,7 +29,7 @@ const MAX_LABEL: usize = 128;
 const MIN_PASSPHRASE: usize = 8;
 
 /// Where the device key is, decided before anything is shown or written.
-enum Source {
+pub(crate) enum Source {
     /// System keychain, with the key if one is saved.
     Keychain(Option<DeviceKey>),
     /// No keychain: passphrase file `device.key` plus the kernel keyring.
@@ -40,7 +40,7 @@ enum Source {
 }
 
 /// A key this run creates (and removes again if setup fails).
-enum NewKey {
+pub(crate) enum NewKey {
     Keychain,
     File(SecretString),
 }
@@ -161,7 +161,7 @@ pub(crate) fn run(
     Ok(Exit::Success)
 }
 
-fn key_source(ctx: &Context<'_>, data: &DataPaths) -> Result<Source, CliError> {
+pub(crate) fn key_source(ctx: &Context<'_>, data: &DataPaths) -> Result<Source, CliError> {
     let file_exists = data.key_file().exists();
     if !file_exists {
         match ctx.keys.load() {
@@ -180,7 +180,7 @@ fn key_source(ctx: &Context<'_>, data: &DataPaths) -> Result<Source, CliError> {
 }
 
 /// Asks for a new passphrase twice, up to [`CONFIRM_ATTEMPTS`] times.
-fn choose_passphrase(terminal: &mut dyn Terminal) -> Result<SecretString, CliError> {
+pub(crate) fn choose_passphrase(terminal: &mut dyn Terminal) -> Result<SecretString, CliError> {
     terminal.show("! No system keychain. The device key will be encrypted with a passphrase.\n");
     for attempt in 1..=CONFIRM_ATTEMPTS {
         let first = terminal
@@ -205,7 +205,7 @@ fn choose_passphrase(terminal: &mut dyn Terminal) -> Result<SecretString, CliErr
 
 /// Saves a key created by this run: keychain, or passphrase file plus
 /// unlock in the kernel keyring.
-fn store_key(
+pub(crate) fn store_key(
     ctx: &Context<'_>,
     data: &DataPaths,
     device: &DeviceKey,
@@ -226,7 +226,7 @@ fn store_key(
 
 /// The data directory, owner-only from the start (the key file goes there
 /// before the vault).
-fn create_private_dir(directory: &Path) -> Result<(), CliError> {
+pub(crate) fn create_private_dir(directory: &Path) -> Result<(), CliError> {
     let mut builder = fs::DirBuilder::new();
     builder.recursive(true);
     #[cfg(unix)]
@@ -294,7 +294,7 @@ fn check_device(vault: &Vault, device: &DeviceKey) -> Result<(), CliError> {
 }
 
 /// Trims, falls back when empty, cuts to [`MAX_LABEL`] characters.
-fn label(raw: &str, fallback: &str) -> String {
+pub(crate) fn label(raw: &str, fallback: &str) -> String {
     match raw.trim() {
         "" => fallback.to_owned(),
         text => text.chars().take(MAX_LABEL).collect(),
@@ -304,7 +304,7 @@ fn label(raw: &str, fallback: &str) -> String {
 /// Host name as the device label; a placeholder host name (empty,
 /// `localhost`, `localhost.localdomain`) becomes `<account>-<os>`, so lists
 /// of devices stay readable.
-fn device_label(host: &str, account_label: &str) -> String {
+pub(crate) fn device_label(host: &str, account_label: &str) -> String {
     let host = host.trim();
     let placeholder = host.is_empty()
         || host.eq_ignore_ascii_case("localhost")
@@ -342,7 +342,7 @@ fn report(
     };
 }
 
-fn data_error(error: DataPathsError) -> CliError {
+pub(crate) fn data_error(error: DataPathsError) -> CliError {
     match error {
         DataPathsError::Vault(error) => error.into(),
         _ => storage_error(),

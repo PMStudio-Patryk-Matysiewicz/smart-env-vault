@@ -48,7 +48,7 @@ pub(crate) fn device_key_missing() -> CliError {
         Exit::Access,
         "A vault exists, but this device has no key that opens it.",
     )
-    .with_hint("Restore access with your recovery key: smart-env recover")
+    .with_hint("Restore access from a backup with your recovery key: smart-env recover FILE")
 }
 
 pub(crate) fn not_set_up() -> CliError {

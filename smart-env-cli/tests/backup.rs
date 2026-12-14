@@ -683,8 +683,10 @@ fn recover_adds_this_device_and_keeps_the_old_one() {
     assert_eq!(b.vault().id(), a.vault().id());
     assert!(b.stored_key().is_some());
     assert!(b.state_db().exists());
-    // The new device opens the backup it came from, too.
-    ok(&b, &["backup", "verify", arg(&copy)]);
+    // The new device is a recipient of every DEK: a backup made on this
+    // machine verifies with its key.
+    let fresh = backup(&b);
+    ok(&b, &["backup", "verify", arg(&fresh)]);
 }
 
 #[test]

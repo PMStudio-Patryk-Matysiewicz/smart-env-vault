@@ -13,7 +13,7 @@ const SCHEMA: &str = include_str!("../migrations/20261102000000_init_schema.sql"
 const UPGRADE_TO_2: &str = include_str!("../migrations/20261126000000_operations.sql");
 /// Upgrade of schema 2 vaults (events: rename, remove, restore).
 const UPGRADE_TO_3: &str = include_str!("../migrations/20261126000001_events.sql");
-const SCHEMA_VERSION: i64 = 3;
+pub(crate) const SCHEMA_VERSION: i64 = 3;
 
 /// Errors of [`Vault`] operations. Never carries a secret value.
 #[derive(Debug, Error)]
@@ -507,6 +507,16 @@ pub struct Vault {
     id: VaultId,
 }
 
+/// Shows only the vault id: the connection holds nothing worth printing.
+impl std::fmt::Debug for Vault {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("Vault")
+            .field("id", &self.id())
+            .finish_non_exhaustive()
+    }
+}
+
 impl Vault {
     /// Creates a new vault file with mode 0600. Refuses to touch an existing file.
     ///
@@ -564,6 +574,93 @@ impl Vault {
     /// Identifier of this vault (part of every [`Aad`]).
     pub fn id(&self) -> VaultId {
         self.id
+    }
+
+    /// A vault over an already opened connection, e.g. a read-only backup
+    /// file; the schema is not checked or upgraded here.
+    pub(crate) fn from_connection(conn: Connection) -> Result<Vault, VaultError> {
+        let id = conn.query_row("SELECT id FROM vaults", [], |row| row.get(0))?;
+        Ok(Vault { conn, id })
+    }
+
+    /// The connection, for reading the vault as a backup.
+    pub(crate) fn connection(&self) -> &Connection {
+        &self.conn
+    }
+
+    /// Number of projects, environments and live variables.
+    pub(crate) fn counts(&self) -> Result<(usize, usize, usize), VaultError> {
+        let count = |sql: &str| -> Result<usize, VaultError> {
+            let n: i64 = self.conn.query_row(sql, [], |row| row.get(0))?;
+            usize::try_from(n).map_err(|_| VaultError::UnsupportedSchema)
+        };
+        Ok((
+            count("SELECT count(*) FROM projects")?,
+            count("SELECT count(*) FROM environments")?,
+            count("SELECT count(*) FROM secrets WHERE deleted_at IS NULL")?,
+        ))
+    }
+
+    /// Unwraps every DEK version of every environment with `key` and
+    /// decrypts every stored value: current, removed and in history. The
+    /// values are dropped at once.
+    pub(crate) fn verify_all(&self, key: &impl Unwrapper) -> Result<(), VaultError> {
+        let versions = {
+            let mut statement = self.conn.prepare(
+                "SELECT d.environment_id, d.version
+                   FROM environment_deks d
+                   JOIN environments e ON e.id = d.environment_id
+                   JOIN projects p ON p.id = e.project_id
+                  WHERE p.vault_id = ?1",
+            )?;
+            statement
+                .query_map([self.id], |row| Ok((row.get(0)?, row.get(1)?)))?
+                .collect::<Result<Vec<(EnvironmentId, u32)>, _>>()?
+        };
+        let mut deks = HashMap::with_capacity(versions.len());
+        for (env, version) in versions {
+            deks.insert((env, version), dek_at(&self.conn, env, version, key)?);
+        }
+
+        let mut statement = self.conn.prepare(
+            "SELECT e.project_id, s.environment_id, s.key_id, s.version, s.format_version,
+                    s.dek_version, s.nonce, s.ciphertext
+               FROM secrets s JOIN environments e ON e.id = s.environment_id
+             UNION ALL
+             SELECT e.project_id, s.environment_id, v.key_id, v.version, v.format_version,
+                    v.dek_version, v.nonce, v.ciphertext
+               FROM secret_versions v
+               JOIN secrets s ON s.key_id = v.key_id
+               JOIN environments e ON e.id = s.environment_id",
+        )?;
+        let mut rows = statement.query([])?;
+        while let Some(row) = rows.next()? {
+            let environment: EnvironmentId = row.get(1)?;
+            let dek_version: u32 = row.get(5)?;
+            let aad = Aad {
+                format_version: row.get(4)?,
+                vault: self.id,
+                project: row.get(0)?,
+                environment,
+                key: row.get(2)?,
+                dek_version,
+                version: row.get(3)?,
+            };
+            let sealed = EncryptedValue {
+                nonce: row
+                    .get::<_, Vec<u8>>(6)?
+                    .try_into()
+                    .map_err(|_| SecretError::Decrypt)?,
+                ciphertext: row.get(7)?,
+            };
+            // A value sealed with a DEK version the vault does not have
+            // cannot be opened: the data is damaged.
+            let dek = deks
+                .get(&(environment, dek_version))
+                .ok_or(SecretError::Decrypt)?;
+            dek.decrypt(&sealed, &aad)?;
+        }
+        Ok(())
     }
 
     /// Creates a project.

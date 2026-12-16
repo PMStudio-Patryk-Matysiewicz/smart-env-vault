@@ -22,7 +22,8 @@ fn project() -> Machine {
     m
 }
 
-/// What the fake editor saw: the file path, its mode and its content.
+/// What the fake editor saw: the file path, its mode (as in `ls -l`: `stat`
+/// takes different options on Linux and macOS) and its content.
 struct Seen {
     log: PathBuf,
 }
@@ -54,7 +55,7 @@ fn editor(m: &mut Machine, content: Option<&str>, code: u8, args: &str) -> Seen 
         None => String::new(),
     };
     let script = format!(
-        "#!/bin/sh\nfor file; do :; done\nprintf '%s' \"$file\" > '{log}/path'\nstat -c %a \"$file\" > '{log}/mode'\ncat \"$file\" > '{log}/before'\nprintf '%s ' \"$@\" > '{log}/args'\n{write}\nexit {code}\n",
+        "#!/bin/sh\nfor file; do :; done\nprintf '%s' \"$file\" > '{log}/path'\nls -l \"$file\" | cut -c1-10 > '{log}/mode'\ncat \"$file\" > '{log}/before'\nprintf '%s ' \"$@\" > '{log}/args'\n{write}\nexit {code}\n",
         log = log.display()
     );
     let program = log.join("editor.sh");
@@ -133,7 +134,7 @@ fn the_file_is_private_and_removed_afterwards() {
 
     let path = seen.path().unwrap();
     assert!(path.starts_with(&runtime), "{}", path.display());
-    assert_eq!(seen.read("mode").unwrap().trim(), "600");
+    assert_eq!(seen.read("mode").unwrap().trim(), "-rw-------");
     assert!(!path.exists(), "file left behind: {}", path.display());
     assert!(is_empty_dir(&runtime));
 }

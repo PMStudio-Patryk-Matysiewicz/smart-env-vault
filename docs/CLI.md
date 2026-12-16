@@ -1,4 +1,4 @@
-# smart-env 0.1.1 command reference
+# smart-env 0.1.2 command reference
 
 <!-- Generated from smart-env-cli/src/cli.rs by smart-env-cli/tests/docs.rs. Do not edit: run `UPDATE_DOCS=1 cargo test -p smart-env-cli --test docs`. -->
 

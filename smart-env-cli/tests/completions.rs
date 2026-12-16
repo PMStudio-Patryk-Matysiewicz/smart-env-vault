@@ -4,9 +4,10 @@
 
 mod common;
 
-use common::{Machine, Run, clean_env, printed};
-use smart_env_cli::Exit;
+use common::{Machine, Run, clean_env, printed, program};
+use smart_env_cli::{Exit, Shell};
 use std::process::Command;
+use tempfile::TempDir;
 
 fn completions(shell: &str) -> Run {
     let m = Machine::new();
@@ -16,10 +17,14 @@ fn completions(shell: &str) -> Run {
 }
 
 /// Loads the bash script in a real bash, completes `words` (the last one
-/// being completed) and returns the candidates.
+/// being completed) and returns the candidates. The script is loaded from a
+/// file, like users do: bash 3.2 on macOS reads at most 64 KiB of a pipe.
 fn bash_complete(script: &str, words: &[&str]) -> Vec<String> {
-    let program = format!(
-        r#"source /dev/stdin
+    let dir = TempDir::new().unwrap();
+    let script_file = dir.path().join("smart-env.bash");
+    std::fs::write(&script_file, script).unwrap();
+    let test = format!(
+        r#"source "$1"
 spec=$(complete -p smart-env) || exit 3
 function=$(printf '%s\n' "$spec" | sed -n 's/.*-F \([^ ]*\).*/\1/p')
 COMP_WORDS=({words})
@@ -36,18 +41,10 @@ printf '%s\n' "${{COMPREPLY[@]}}""#,
             .join(" "),
         cword = words.len() - 1,
     );
-    let output = clean_env(&mut Command::new("bash"))
-        .arg("-c")
-        .arg(program)
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .and_then(|mut child| {
-            use std::io::Write;
-            child.stdin.take().unwrap().write_all(script.as_bytes())?;
-            child.wait_with_output()
-        })
+    let output = clean_env(&mut Command::new(program(Shell::Bash)))
+        .args(["--norc", "--noprofile", "-c", &test, "bash"])
+        .arg(&script_file)
+        .output()
         .expect("bash is installed");
     assert!(
         output.status.success(),

@@ -41,7 +41,7 @@ jobs:
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
       - name: Test
-        run: cargo test --workspace --locked
+        run: cargo test --workspace --locked --no-fail-fast
         env:
           # macOS: test the system bash 3.2, not a newer one from Homebrew.
           SMART_ENV_TEST_BASH: ${{ runner.os == 'macOS' && '/bin/bash' || '' }}

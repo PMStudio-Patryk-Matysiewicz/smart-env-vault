@@ -6,7 +6,7 @@ pub mod session;
 
 use secrecy::{ExposeSecret, SecretString};
 use smart_env_cli::{
-    ChildCommand, Clipboard, Context, Environ, Exit, Runner, ShellEnv, Terminal, execute,
+    ChildCommand, Clipboard, Context, Environ, Exit, Runner, Shell, ShellEnv, Terminal, execute,
 };
 use smart_env_vault::{DataPaths, DeviceKey, KeyError, KeyStore, MemoryStore, Vault};
 use std::cell::{Cell, RefCell};
@@ -553,6 +553,15 @@ pub fn clean_env(command: &mut Command) -> &mut Command {
         }
     }
     command
+}
+
+/// The program for `shell`: `SMART_ENV_TEST_<SHELL>` if set (e.g.
+/// `SMART_ENV_TEST_BASH=/bin/bash` for bash 3.2 on macOS), else from `PATH`.
+pub fn program(shell: Shell) -> String {
+    std::env::var(format!("SMART_ENV_TEST_{}", shell.name().to_uppercase()))
+        .ok()
+        .filter(|program| !program.is_empty())
+        .unwrap_or_else(|| shell.name().to_owned())
 }
 
 /// Runs git in `dir` with a fixed identity and no user/system config;

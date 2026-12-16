@@ -8,7 +8,7 @@ mod common;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use common::{Machine, Run, ScriptedTerminal, clean_env, json, last4, printed, shown_key};
+use common::{Machine, Run, ScriptedTerminal, clean_env, json, last4, printed, program, shown_key};
 use smart_env_cli::{Exit, Shell};
 
 const ALL: [Shell; 3] = [Shell::Bash, Shell::Zsh, Shell::Fish];
@@ -18,15 +18,6 @@ const ALL: [Shell; 3] = [Shell::Bash, Shell::Zsh, Shell::Fish];
 fn ok(run: Run) -> Run {
     assert_eq!(run.exit, Exit::Success, "{}", printed(&run));
     run
-}
-
-/// The program for `shell`: `SMART_ENV_TEST_<SHELL>` if set (e.g.
-/// `SMART_ENV_TEST_BASH=/bin/bash` for bash 3.2 on macOS), else from `PATH`.
-fn program(shell: Shell) -> String {
-    std::env::var(format!("SMART_ENV_TEST_{}", shell.name().to_uppercase()))
-        .ok()
-        .filter(|program| !program.is_empty())
-        .unwrap_or_else(|| shell.name().to_owned())
 }
 
 /// Whether `shell` is installed; prints a note when it is not.

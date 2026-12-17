@@ -1,5 +1,5 @@
 use crate::KeyError;
-use age::x25519;
+use age::pq;
 use secrecy::{ExposeSecret, SecretString};
 use std::str::FromStr;
 
@@ -8,13 +8,13 @@ use std::str::FromStr;
 /// Shown to the user once at `init` and kept outside the device (e.g. in a
 /// password manager). Restores access on a new machine after losing the
 /// device key. `Debug` prints `RecoveryKey(..)`.
-pub struct RecoveryKey(x25519::Identity);
+pub struct RecoveryKey(pq::Identity);
 
 impl RecoveryKey {
     /// Generates a new key and returns it together with its text form to
     /// show to the user (only once).
     pub fn generate() -> (Self, SecretString) {
-        let key = Self(x25519::Identity::generate());
+        let key = Self(pq::Identity::generate());
         let text = key.0.to_string();
         (key, text)
     }
@@ -25,7 +25,7 @@ impl RecoveryKey {
     /// # Errors
     /// [`KeyError::InvalidRecoveryKey`] if the text is malformed or has a typo.
     pub fn parse(text: &SecretString) -> Result<Self, KeyError> {
-        x25519::Identity::from_str(text.expose_secret().trim())
+        pq::Identity::from_str(text.expose_secret().trim())
             .map(Self)
             .map_err(|_| KeyError::InvalidRecoveryKey)
     }

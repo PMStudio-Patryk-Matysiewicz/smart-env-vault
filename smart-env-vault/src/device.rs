@@ -1,5 +1,5 @@
 use crate::KeyError;
-use age::x25519;
+use age::pq;
 use ed25519_dalek::{Signer, SigningKey, VerifyingKey};
 use hkdf::Hkdf;
 use rusqlite::types::{FromSql, FromSqlError, FromSqlResult, ToSql, ToSqlOutput, ValueRef};
@@ -10,7 +10,7 @@ use zeroize::Zeroizing;
 
 /// Prefix of the stored seed; the version changes with the derivation.
 const SEED_PREFIX: &str = "se-device-seed-v1:";
-const X25519_LABEL: &[u8] = b"smart-env/device/x25519";
+const X25519_LABEL: &[u8] = b"smart-env/device/mlkem768x25519";
 const ED25519_LABEL: &[u8] = b"smart-env/device/ed25519";
 
 /// Private keys of this device, derived from one 32-byte seed (ADR-002):
@@ -20,13 +20,13 @@ const ED25519_LABEL: &[u8] = b"smart-env/device/ed25519";
 /// - Ed25519: signs requests and attestations (stage 2, ADR-009).
 ///
 /// Each is HKDF-SHA256 of the seed with its own label
-/// (`smart-env/device/x25519`, `smart-env/device/ed25519`). Generated locally
+/// (`smart-env/device/mlkem768x25519`, `smart-env/device/ed25519`). Generated locally
 /// and kept in the system keychain (see [`KeyStore`](crate::KeyStore)); the
 /// seed never leaves the device. `Debug` shows only the public part.
 #[derive(Clone)]
 pub struct DeviceKey {
     seed: Zeroizing<[u8; 32]>,
-    x25519: x25519::Identity,
+    x25519: pq::Identity,
     signing: SigningKey,
 }
 
@@ -54,10 +54,10 @@ impl SigningPublicKey {
 ///
 /// Not secret: used as a recipient in [`Dek::wrap`](crate::Dek::wrap).
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PublicKey(x25519::Recipient);
+pub struct PublicKey(pq::Recipient);
 
 impl PublicKey {
-    pub(crate) fn from_recipient(recipient: x25519::Recipient) -> Self {
+    pub(crate) fn from_recipient(recipient: pq::Recipient) -> Self {
         Self(recipient)
     }
 }
@@ -148,13 +148,13 @@ fn derive(seed: &[u8; 32], label: &[u8]) -> Zeroizing<[u8; 32]> {
 
 /// `age` has no constructor from raw bytes, so the key goes through its text
 /// form (`AGE-SECRET-KEY-1…`, Bech32), which is wiped afterwards.
-fn age_identity(secret: &[u8; 32]) -> x25519::Identity {
-    let hrp = bech32::Hrp::parse("age-secret-key-").expect("valid Bech32 prefix");
+fn age_identity(secret: &[u8; 32]) -> pq::Identity {
+    let hrp = bech32::Hrp::parse("age-secret-key-pq-").expect("valid Bech32 prefix");
     let mut text = Zeroizing::new(
         bech32::encode::<bech32::Bech32>(hrp, secret).expect("32 bytes fit in a Bech32 string"),
     );
     text.make_ascii_uppercase(); // in place: no unwiped copy
-    x25519::Identity::from_str(&text).expect("valid age identity encoding")
+    pq::Identity::from_str(&text).expect("valid age identity encoding")
 }
 
 /// Lowercase hex digit.
@@ -173,12 +173,12 @@ impl PublicKey {
     /// [`KeyError::InvalidPublicKey`] if the text is not a valid public key
     /// (surrounding whitespace is not accepted).
     pub fn parse(text: &str) -> Result<Self, KeyError> {
-        x25519::Recipient::from_str(text)
+        pq::Recipient::from_str(text)
             .map(Self)
             .map_err(|_| KeyError::InvalidPublicKey)
     }
 
-    pub(crate) fn recipient(&self) -> &x25519::Recipient {
+    pub(crate) fn recipient(&self) -> &pq::Recipient {
         &self.0
     }
 }

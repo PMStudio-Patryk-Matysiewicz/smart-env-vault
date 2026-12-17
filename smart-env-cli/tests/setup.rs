@@ -340,7 +340,7 @@ fn passphrase_is_asked_twice_before_the_recovery_key_and_never_echoed() {
         .transcript
         .find("No system keychain")
         .expect("notice shown");
-    let key = terminal.transcript.find("AGE-SECRET-KEY-1").unwrap();
+    let key = terminal.transcript.find("AGE-SECRET-KEY-PQ-1").unwrap();
     assert!(notice < key);
     assert!(!terminal.transcript.contains(PASSPHRASE));
     assert!(!printed(&run).contains(PASSPHRASE));

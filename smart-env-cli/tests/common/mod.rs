@@ -96,7 +96,7 @@ impl Terminal for ScriptedTerminal {
 pub fn shown_key(transcript: &str) -> String {
     transcript
         .split_whitespace()
-        .find(|word| word.starts_with("AGE-SECRET-KEY-1"))
+        .find(|word| word.starts_with("AGE-SECRET-KEY-PQ-1"))
         .expect("recovery key shown on the terminal")
         .to_owned()
 }

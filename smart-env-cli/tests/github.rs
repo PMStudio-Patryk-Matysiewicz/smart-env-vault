@@ -499,7 +499,9 @@ fn the_token_comes_from_gh_token_then_github_token_then_the_github_cli() {
     let dir = tempfile::TempDir::new().unwrap();
     let gh = gh(
         &dir,
-        r#"[ "$*" = "auth token" ] && echo from-gh-cli || exit 1"#,
+        // The host matters: without it gh may print the token of a GitHub
+        // Enterprise server, which api.github.com must never see.
+        r#"[ "$*" = "auth token --hostname github.com" ] && echo from-gh-cli || exit 1"#,
     );
     let environ = MemoryEnviron::default();
     assert_eq!(

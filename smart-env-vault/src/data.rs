@@ -6,7 +6,7 @@ use std::{
 };
 use thiserror::Error;
 
-const STATE_SCHEMA_VERSION: i64 = 5;
+const STATE_SCHEMA_VERSION: i64 = 6;
 
 /// Schema 2: shell hook trust (`smart-env allow` / `deny`).
 const STATE_SCHEMA_2: &str = "
@@ -36,6 +36,22 @@ const STATE_SCHEMA_5: &str = "
         project_id TEXT NOT NULL,
         environment_id TEXT NOT NULL,
         chosen_at INTEGER NOT NULL
+    ) STRICT;
+";
+
+/// Schema 6: what `smart-env sync` sent where (F12): identity and version,
+/// never a value or its hash. `environment` is empty for secrets of the
+/// whole repository.
+const STATE_SCHEMA_6: &str = "
+    CREATE TABLE sync_sent (
+        provider TEXT NOT NULL,
+        repository TEXT NOT NULL,
+        environment TEXT NOT NULL,
+        name TEXT NOT NULL,
+        key_id TEXT NOT NULL,
+        version INTEGER NOT NULL CHECK (version >= 1),
+        sent_at INTEGER NOT NULL,
+        PRIMARY KEY (provider, repository, environment, name)
     ) STRICT;
 ";
 
@@ -274,6 +290,7 @@ impl StateStore {
         tx.execute_batch(STATE_SCHEMA_3)?;
         tx.execute_batch(STATE_SCHEMA_4)?;
         tx.execute_batch(STATE_SCHEMA_5)?;
+        tx.execute_batch(STATE_SCHEMA_6)?;
         tx.pragma_update(None, "user_version", STATE_SCHEMA_VERSION)?;
         tx.commit()?;
         Ok(Self { conn })
@@ -291,10 +308,17 @@ impl StateStore {
                 STATE_SCHEMA_3,
                 STATE_SCHEMA_4,
                 STATE_SCHEMA_5,
+                STATE_SCHEMA_6,
             ],
-            2 => &[STATE_SCHEMA_3, STATE_SCHEMA_4, STATE_SCHEMA_5],
-            3 => &[STATE_SCHEMA_4, STATE_SCHEMA_5],
-            4 => &[STATE_SCHEMA_5],
+            2 => &[
+                STATE_SCHEMA_3,
+                STATE_SCHEMA_4,
+                STATE_SCHEMA_5,
+                STATE_SCHEMA_6,
+            ],
+            3 => &[STATE_SCHEMA_4, STATE_SCHEMA_5, STATE_SCHEMA_6],
+            4 => &[STATE_SCHEMA_5, STATE_SCHEMA_6],
+            5 => &[STATE_SCHEMA_6],
             _ => return Err(DataPathsError::UnsupportedState),
         };
         if !upgrades.is_empty() {
@@ -572,8 +596,36 @@ impl StateStore {
     /// # Errors
     /// Storage errors.
     pub fn sent(&self, destination: &SyncDestination) -> Result<Vec<SentSecret>, DataPathsError> {
-        let _ = (&self.conn, destination);
-        todo!("sent")
+        let mut statement = self.conn.prepare(
+            "SELECT name, key_id, version FROM sync_sent
+              WHERE provider = ?1 AND repository = ?2 AND environment = ?3
+              ORDER BY name",
+        )?;
+        let rows = statement.query_map(
+            rusqlite::params![
+                destination.provider,
+                destination.repository,
+                environment_key(destination)
+            ],
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, i64>(2)?,
+                ))
+            },
+        )?;
+        rows.map(|row| {
+            let (name, key_id, version) = row?;
+            Ok(SentSecret {
+                name: VarName::parse(&name).map_err(|_| DataPathsError::UnsupportedState)?,
+                key_id: key_id
+                    .parse()
+                    .map_err(|_| DataPathsError::UnsupportedState)?,
+                version: u32::try_from(version).map_err(|_| DataPathsError::UnsupportedState)?,
+            })
+        })
+        .collect()
     }
 
     /// Records that `secret` was sent to `destination`, replacing an earlier
@@ -586,8 +638,24 @@ impl StateStore {
         destination: &SyncDestination,
         secret: &SentSecret,
     ) -> Result<(), DataPathsError> {
-        let _ = (&self.conn, destination, secret);
-        todo!("record_sent")
+        self.conn.execute(
+            "INSERT INTO sync_sent
+                 (provider, repository, environment, name, key_id, version, sent_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+             ON CONFLICT (provider, repository, environment, name) DO UPDATE SET
+                 key_id = excluded.key_id, version = excluded.version,
+                 sent_at = excluded.sent_at",
+            rusqlite::params![
+                destination.provider,
+                destination.repository,
+                environment_key(destination),
+                secret.name.as_str(),
+                secret.key_id.to_string(),
+                secret.version,
+                unix_now()
+            ],
+        )?;
+        Ok(())
     }
 
     /// Forgets that `name` was sent to `destination` (it was deleted there);
@@ -600,9 +668,24 @@ impl StateStore {
         destination: &SyncDestination,
         name: &VarName,
     ) -> Result<bool, DataPathsError> {
-        let _ = (&self.conn, destination, name);
-        todo!("forget_sent")
+        let removed = self.conn.execute(
+            "DELETE FROM sync_sent
+              WHERE provider = ?1 AND repository = ?2 AND environment = ?3 AND name = ?4",
+            rusqlite::params![
+                destination.provider,
+                destination.repository,
+                environment_key(destination),
+                name.as_str()
+            ],
+        )?;
+        Ok(removed > 0)
     }
+}
+
+/// `environment` column of `sync_sent`; no provider has an environment with
+/// an empty name.
+fn environment_key(destination: &SyncDestination) -> &str {
+    destination.environment.as_deref().unwrap_or_default()
 }
 
 /// Seconds since the Unix epoch (0 if the clock is before it).

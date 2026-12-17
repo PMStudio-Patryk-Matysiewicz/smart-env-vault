@@ -146,6 +146,7 @@ Found files:
 | `history NAME` / `undo NAME` | Version history without values; undo the last change or go back to a version with `--to` |
 | `run -- CMD` | Run a command with the environment's variables (`--only`, `--except`) |
 | `export` | Print the values for tools that read files (dotenv, JSON or shell; `--reveal` to print on a terminal) |
+| `sync github` | Send an environment's variables to GitHub Actions secrets (`--dry-run` to preview, `--prune` to delete removed ones) |
 | `edit NAME` / `copy NAME` | Change a value in your editor (owner-only temporary file in memory, always removed); copy a value to the clipboard, cleared after 30 s |
 | `dump` | What a process started here gets: masked values, whether `run` passes each one, whether your shell has the same value |
 | `check [FILE]` | Check the syntax of a `.env` file without importing it |
@@ -163,6 +164,33 @@ Found files:
 Global flags: `--env [PROJECT/]ENVIRONMENT`, `--json`, `--yes`. Run `smart-env <command> --help` for details.
 
 **Full reference with examples for every command (including `project`, `environment`, `use` and `diff`): [docs/CLI.md](docs/CLI.md).** It is generated from the command definitions, so it always matches the released version.
+
+### GitHub Actions
+
+`sync github` makes the vault the source of your CI secrets. Say once where each environment goes, in `smart-env.toml`:
+
+```toml
+[sync.github]
+repository = "acme/payments"
+environments = { staging = "staging", prod = "production" }   # vault = GitHub environment
+# Without GitHub environments, one environment for the whole repository:
+# repository_secrets = "prod"
+```
+
+```
+$ smart-env allow
+$ smart-env sync github --env staging --dry-run
+payments/staging to GitHub Actions: acme/payments (staging)
+  + STRIPE_WEBHOOK_SECRET
+  ~ DATABASE_URL (version 3 → 4)
+  = 11 unchanged
+$ smart-env sync github --env staging
+```
+
+- One way only: values are encrypted for GitHub on your machine and never read back. After a sync GitHub holds them too, and so can every workflow allowed to use them.
+- It uses your GitHub CLI login (`gh auth login`) or `GH_TOKEN` / `GITHUB_TOKEN`. The token is not stored.
+- Any change to `smart-env.toml` needs `smart-env allow` again before the next sync, so a pull request cannot redirect your secrets to another repository.
+- A workflow still names the secrets it uses, for example `DATABASE_URL: ${{ secrets.DATABASE_URL }}`.
 
 ## How it works
 
@@ -185,7 +213,7 @@ Global flags: `--env [PROJECT/]ENVIRONMENT`, `--json`, `--yes`. Run `smart-env <
 
 | Stage | Scope |
 |---|---|
-| **1. Local** (in progress) | Everything above, plus `sync github` for GitHub Actions secrets, `scan` for leaked values in the repository and its history, a local audit log, then hardening and a frozen format |
+| **1. Local** (in progress) | Everything above, plus `scan` for leaked values in the repository and its history, a local audit log, then hardening and a frozen format |
 | **2. Team, self-hosted** | A small server (single binary) that stores only ciphertext: invitations, per-environment access, machine identities for CI, key rotation when someone leaves. Same data format, no migration of your secrets |
 | **3. Cloud** | The same model as a hosted service, for teams that do not want to run a server |
 

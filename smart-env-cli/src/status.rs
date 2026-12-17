@@ -1,6 +1,6 @@
 //! `smart-env status`: what is active in this shell, the project here and
-//! its trust, reserved and run-only names, the key, auto-activation. Never
-//! decrypts a value.
+//! its trust, reserved and run-only names, changes not sent with `sync`,
+//! the key, auto-activation. Never decrypts a value.
 
 use std::io::Write;
 
@@ -10,6 +10,7 @@ use smart_env_vault::{EnvironmentId, Inject, StateStore, TrustDecision, Vault};
 use crate::hook::{Found, State, StateKind, display};
 use crate::keys::{device_key, no_data_directory, not_set_up};
 use crate::reserved::{Consent, consent, is_reserved};
+use crate::sync;
 use crate::trust::state_error;
 use crate::{CliError, Context, Exit};
 
@@ -31,11 +32,14 @@ pub(crate) fn status(
     let home = ctx.shell.home.clone();
 
     let shell = Shell::read(ctx.hook_state.as_deref());
-    let here = ctx
-        .current_dir
-        .as_deref()
-        .and_then(Found::nearest)
-        .map(|found| Here::read(&found, &vault, &state));
+    let found = ctx.current_dir.as_deref().and_then(Found::nearest);
+    let here = found
+        .as_ref()
+        .map(|found| Here::read(found, &vault, &state));
+    let unsent = found.as_ref().map_or_else(
+        || Ok(Vec::new()),
+        |found| sync::unsent(found, &vault, &state),
+    );
     // Names of the active environment, else of the project here.
     let env = shell
         .active_env()
@@ -60,6 +64,11 @@ pub(crate) fn status(
                 "reserved_skipped": names.skipped,
                 "reserved_changed": names.changed,
                 "run_only": names.run_only,
+                // null: [sync.github] is invalid.
+                "unsent": unsent
+                    .as_ref()
+                    .ok()
+                    .map(|unsent| unsent.iter().map(sync::Unsent::to_json).collect::<Vec<_>>()),
                 "key": key.code(),
                 "auto_activate": auto,
             })
@@ -87,6 +96,16 @@ pub(crate) fn status(
     }
     if !names.run_only.is_empty() {
         lines.push(("Run only:", names.run_only.join(", ")));
+    }
+    match &unsent {
+        Ok(unsent) => lines.extend(unsent.iter().map(|unsent| ("Sync:", unsent.text()))),
+        // A file that does not parse at all is already reported above.
+        Err(sync::SyncConfigError::Syntax) => {}
+        Err(_) => lines.push((
+            "Sync:",
+            "[sync.github] in smart-env.toml is invalid (smart-env sync github --dry-run)"
+                .to_owned(),
+        )),
     }
     lines.push(("Key:", key.text()));
     lines.push((

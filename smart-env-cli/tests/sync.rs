@@ -844,6 +844,7 @@ fn after_a_failure_halfway_the_next_sync_sends_only_the_rest() {
 
     let message = json(&run.stdout)["error"]["message"].to_string();
     assert!(message.contains("1 of 2"), "{message}");
+    assert!(message.contains("DATABASE_URL"), "{message}");
     m.github.failures.borrow_mut().clear();
     m.github.take_writes();
     sync(&m, "staging", &[]);

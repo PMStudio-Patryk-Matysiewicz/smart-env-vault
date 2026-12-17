@@ -199,6 +199,30 @@ pub struct VarConsent {
     pub version: u32,
 }
 
+/// A secret store outside this device that `smart-env sync` writes to
+/// (ADR-011).
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct SyncDestination {
+    /// Provider name as in `[sync.*]`, e.g. `github`.
+    pub provider: String,
+    /// Repository, e.g. `firma/payments`.
+    pub repository: String,
+    /// The provider's environment; `None`: secrets of the whole repository.
+    pub environment: Option<String>,
+}
+
+/// What this device last sent to a [`SyncDestination`] under one name:
+/// exactly this secret at exactly this version, never the value or its hash.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SentSecret {
+    /// Variable name at the time it was sent.
+    pub name: VarName,
+    /// Stable identity of the secret.
+    pub key_id: KeyId,
+    /// Version of the value that was sent.
+    pub version: u32,
+}
+
 /// What the user decided about loading a project directory in the shell
 /// hook (`smart-env allow` / `deny`), on this device.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -539,6 +563,45 @@ impl StateStore {
         self.conn
             .execute("DELETE FROM var_consent WHERE environment_id = ?1", [&env])?;
         Ok(())
+    }
+}
+
+impl StateStore {
+    /// Everything this device sent to `destination`, sorted by name.
+    ///
+    /// # Errors
+    /// Storage errors.
+    pub fn sent(&self, destination: &SyncDestination) -> Result<Vec<SentSecret>, DataPathsError> {
+        let _ = (&self.conn, destination);
+        todo!("sent")
+    }
+
+    /// Records that `secret` was sent to `destination`, replacing an earlier
+    /// record with the same name (schema 6).
+    ///
+    /// # Errors
+    /// Storage errors.
+    pub fn record_sent(
+        &self,
+        destination: &SyncDestination,
+        secret: &SentSecret,
+    ) -> Result<(), DataPathsError> {
+        let _ = (&self.conn, destination, secret);
+        todo!("record_sent")
+    }
+
+    /// Forgets that `name` was sent to `destination` (it was deleted there);
+    /// returns whether there was a record.
+    ///
+    /// # Errors
+    /// Storage errors.
+    pub fn forget_sent(
+        &self,
+        destination: &SyncDestination,
+        name: &VarName,
+    ) -> Result<bool, DataPathsError> {
+        let _ = (&self.conn, destination, name);
+        todo!("forget_sent")
     }
 }
 

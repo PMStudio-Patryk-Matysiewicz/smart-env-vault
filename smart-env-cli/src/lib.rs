@@ -20,6 +20,7 @@ mod env_ref;
 mod error;
 mod exit;
 mod export;
+mod github;
 mod hook;
 mod import;
 mod init;
@@ -33,6 +34,7 @@ mod run;
 mod setup;
 mod shell;
 mod status;
+mod sync;
 mod target;
 mod trust;
 mod use_env;
@@ -40,7 +42,7 @@ mod variables;
 
 pub use cli::{
     BackupAction, Cli, Command, EnvironmentAction, FormatArg, GlobalArgs, InjectArg, KindArg,
-    OnOff, ProjectAction, execute,
+    OnOff, ProjectAction, ProviderArg, execute,
 };
 pub use context::{
     ChildCommand, Clipboard, Context, Environ, ProcessRunner, Runner, System, SystemClipboard,
@@ -50,8 +52,10 @@ pub use dotenv::{Dotenv, DotenvEntry, DotenvError, DotenvWarning};
 pub use env_ref::{EnvRef, EnvRefError};
 pub use error::CliError;
 pub use exit::Exit;
+pub use github::{GITHUB_API, GitHub, github_token};
 pub use interaction::Interaction;
 pub use keys::device_key;
 pub use project_file::{FILE_NAME, ProjectFile, ProjectFileError, ResolvedProject};
 pub use shell::{Shell, ShellEnv};
+pub use sync::{GitHubSync, SyncConfigError, SyncError, SyncTarget};
 pub use trust::{Trust, TrustStatus, check_trust};

@@ -12,7 +12,7 @@ use std::time::Duration;
 use secrecy::{ExposeSecret, SecretString};
 use smart_env_vault::{DataPaths, KernelKeyringStore, KeyStore, KeychainStore};
 
-use crate::ShellEnv;
+use crate::{GITHUB_API, GitHub, ShellEnv, SyncTarget, github_token};
 
 /// How long `unlock` keeps the device key in the kernel keyring (ADR-002).
 pub const UNLOCK_TTL: Duration = Duration::from_secs(8 * 60 * 60);
@@ -326,6 +326,8 @@ pub struct Context<'a> {
     pub clipboard: &'a dyn Clipboard,
     /// The variables this process inherited from the shell, for `dump`.
     pub environ: &'a dyn Environ,
+    /// GitHub Actions secrets, for `sync github`.
+    pub github: &'a dyn SyncTarget,
     /// Standard input, read only on request (`set --stdin`).
     pub stdin: Box<dyn Read + 'a>,
     /// Starts the command of `run`.
@@ -356,6 +358,7 @@ pub struct System {
     private_temp_dir: Option<PathBuf>,
     clipboard: SystemClipboard,
     environ: SystemEnviron,
+    github: GitHub,
     shell: ShellEnv,
     executable: Option<PathBuf>,
     hook_state: Option<String>,
@@ -386,6 +389,7 @@ impl System {
             private_temp_dir: private_temp_dir(),
             clipboard: SystemClipboard::new(std::env::current_exe().ok()),
             environ: SystemEnviron,
+            github: GitHub::new(GITHUB_API, || github_token(&SystemEnviron, "gh".as_ref())),
             shell: ShellEnv::detect(),
             executable: std::env::current_exe().ok(),
             // Empty: the hook is loaded and nothing is active.
@@ -411,6 +415,7 @@ impl System {
             private_temp_dir: self.private_temp_dir.clone(),
             clipboard: &self.clipboard,
             environ: &self.environ,
+            github: &self.github,
             stdin: Box::new(io::stdin()),
             runner: Box::new(ProcessRunner),
             shell: self.shell.clone(),

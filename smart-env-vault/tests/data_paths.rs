@@ -303,6 +303,7 @@ fn state_schema_3_is_upgraded_keeping_var_consent() {
         let conn = rusqlite::Connection::open(paths.state_db()).unwrap();
         conn.execute_batch(
             "DROP TABLE IF EXISTS settings; DROP TABLE IF EXISTS env_choice;
+             DROP TABLE IF EXISTS sync_sent;
              PRAGMA user_version = 3;",
         )
         .unwrap();
@@ -436,8 +437,11 @@ fn state_schema_4_is_upgraded_keeping_settings_and_trust() {
         state.set_trust(here, &allowed(7)).unwrap();
         drop(state);
         let conn = rusqlite::Connection::open(paths.state_db()).unwrap();
-        conn.execute_batch("DROP TABLE IF EXISTS env_choice; PRAGMA user_version = 4;")
-            .unwrap();
+        conn.execute_batch(
+            "DROP TABLE IF EXISTS env_choice; DROP TABLE IF EXISTS sync_sent;
+             PRAGMA user_version = 4;",
+        )
+        .unwrap();
     }
 
     let state = paths.state().unwrap();
@@ -446,5 +450,119 @@ fn state_schema_4_is_upgraded_keeping_settings_and_trust() {
     assert_eq!(state.trust(here).unwrap(), Some(allowed(7)));
     let (project, env) = (ProjectId::new(), EnvironmentId::new());
     state.set_chosen_environment(here, project, env).unwrap();
+    assert_eq!(state.chosen_environment(here, project).unwrap(), Some(env));
+}
+
+// --- state: what `sync` sent (F12) ---
+
+use smart_env_vault::{SentSecret, SyncDestination};
+
+fn github(repository: &str, environment: Option<&str>) -> SyncDestination {
+    SyncDestination {
+        provider: "github".to_owned(),
+        repository: repository.to_owned(),
+        environment: environment.map(str::to_owned),
+    }
+}
+
+fn sent(name: &str, version: u32) -> SentSecret {
+    SentSecret {
+        name: var(name),
+        key_id: KeyId::new(),
+        version,
+    }
+}
+
+#[test]
+fn sent_secrets_are_kept_per_destination_sorted_by_name() {
+    let temp = TempDir::new().unwrap();
+    let paths = DataPaths::from_root(temp.path().join("smart-env"));
+    let state = paths.state().unwrap();
+    let staging = github("firma/payments", Some("staging"));
+    let others = [
+        github("firma/payments", Some("production")),
+        github("firma/payments", None),
+        github("firma/billing", Some("staging")),
+        SyncDestination {
+            provider: "vercel".to_owned(),
+            ..staging.clone()
+        },
+    ];
+    let (b, a) = (sent("B", 1), sent("A", 3));
+
+    assert_eq!(state.sent(&staging).unwrap(), []);
+    state.record_sent(&staging, &b).unwrap();
+    state.record_sent(&staging, &a).unwrap();
+
+    assert_eq!(paths.state().unwrap().sent(&staging).unwrap(), [a, b]);
+    for other in others {
+        assert_eq!(state.sent(&other).unwrap(), [], "{other:?}");
+    }
+}
+
+#[test]
+fn secrets_of_the_whole_repository_are_kept_apart_and_replaced() {
+    let temp = TempDir::new().unwrap();
+    let state = DataPaths::from_root(temp.path().join("smart-env"))
+        .state()
+        .unwrap();
+    let repository = github("firma/payments", None);
+    let (first, second) = (sent("A", 1), sent("A", 2));
+
+    state.record_sent(&repository, &first).unwrap();
+    state.record_sent(&repository, &second).unwrap();
+
+    assert_eq!(state.sent(&repository).unwrap(), [second]);
+    assert_eq!(
+        state
+            .sent(&github("firma/payments", Some("staging")))
+            .unwrap(),
+        []
+    );
+}
+
+#[test]
+fn forgetting_a_sent_secret_touches_only_that_one() {
+    let temp = TempDir::new().unwrap();
+    let state = DataPaths::from_root(temp.path().join("smart-env"))
+        .state()
+        .unwrap();
+    let staging = github("firma/payments", Some("staging"));
+    let production = github("firma/payments", Some("production"));
+    let (a, b) = (sent("A", 1), sent("B", 1));
+    state.record_sent(&staging, &a).unwrap();
+    state.record_sent(&staging, &b).unwrap();
+    state.record_sent(&production, &a).unwrap();
+
+    assert!(state.forget_sent(&staging, &var("A")).unwrap());
+    assert!(!state.forget_sent(&staging, &var("A")).unwrap());
+
+    assert_eq!(state.sent(&staging).unwrap(), [b]);
+    assert_eq!(state.sent(&production).unwrap(), [a]);
+}
+
+#[test]
+fn state_schema_5_is_upgraded_keeping_the_chosen_environment() {
+    let temp = TempDir::new().unwrap();
+    let paths = DataPaths::from_root(temp.path().join("smart-env"));
+    let (project, env) = (ProjectId::new(), EnvironmentId::new());
+    let here = Path::new("/code/payments");
+    {
+        // Schema 5 as the `use` item wrote it.
+        let state = paths.state().unwrap();
+        state.set_chosen_environment(here, project, env).unwrap();
+        drop(state);
+        rusqlite::Connection::open(paths.state_db())
+            .unwrap()
+            .execute_batch("DROP TABLE IF EXISTS sync_sent; PRAGMA user_version = 5;")
+            .unwrap();
+    }
+
+    let state = paths.state().unwrap();
+
+    let destination = github("firma/payments", None);
+    let a = sent("A", 1);
+    state.record_sent(&destination, &a).unwrap();
+    assert_eq!(state.sent(&destination).unwrap(), [a]);
     assert_eq!(state.chosen_environment(here, project).unwrap(), Some(env));
 }

@@ -23,7 +23,9 @@ mod store;
 mod vault;
 
 pub use backup::{BACKUP_FORMAT, Backup, BackupSummary, EnvironmentDiff, Presence, VariableDiff};
-pub use data::{DataPaths, DataPathsError, StateStore, TrustDecision, VarConsent};
+pub use data::{
+    DataPaths, DataPathsError, SentSecret, StateStore, SyncDestination, TrustDecision, VarConsent,
+};
 pub use dek::{Dek, Unwrapper, WrappedDek};
 pub use device::{DeviceKey, PublicKey, SigningPublicKey};
 pub use error::KeyError;

@@ -7,7 +7,7 @@ use clap::{Args, Parser, Subcommand, ValueEnum};
 use crate::{
     CliError, Context, EnvRef, Exit, Interaction, Shell, backup, check, completions, copy, diff,
     doctor, dump, edit, export, hook, import, init, lock, projects, reserved, run, setup, status,
-    trust, use_env, variables,
+    sync, trust, use_env, variables,
 };
 
 /// `smart-env` command line.
@@ -68,6 +68,13 @@ pub enum FormatArg {
     Json,
     /// `export NAME='value'` lines for sh, bash and zsh.
     Shell,
+}
+
+/// Provider of `sync`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub enum ProviderArg {
+    /// GitHub Actions secrets.
+    Github,
 }
 
 /// `--kind` of `environment create`.
@@ -431,6 +438,33 @@ pub enum Command {
         #[arg(long)]
         include_reserved: bool,
     },
+    /// Send the environment's variables to the secret store of a CI provider,
+    /// one way: values are never read back. Shows what changes (names only)
+    /// and asks first; the destination is [sync.github] in smart-env.toml.
+    #[command(after_help = "Examples:
+  smart-env sync github --env staging --dry-run   # only show what changes
+  smart-env sync github --env staging
+  smart-env sync github --env staging --prune     # also delete removed variables
+  smart-env sync github --env prod --yes          # no confirmation
+
+  # The destination in smart-env.toml; after changing it run: smart-env allow
+  #   [sync.github]
+  #   repository = \"acme/payments\"
+  #   environments = { staging = \"staging\", prod = \"production\" }
+  # Without GitHub environments, one environment for the whole repository:
+  #   repository_secrets = \"prod\"")]
+    Sync {
+        /// Where to send the variables.
+        #[arg(value_enum)]
+        provider: ProviderArg,
+        /// Only show what would change.
+        #[arg(long)]
+        dry_run: bool,
+        /// Delete variables that smart-env sent earlier and the environment
+        /// no longer has; others are never deleted.
+        #[arg(long)]
+        prune: bool,
+    },
     /// Find what does not work on this device and how to fix it (data,
     /// keys, shell hook, project, plaintext left behind).
     #[command(after_help = "Examples:
@@ -557,6 +591,7 @@ impl Command {
             Self::Use { .. } => "use",
             Self::Diff { .. } => "diff",
             Self::Export { .. } => "export",
+            Self::Sync { .. } => "sync",
             Self::Doctor => "doctor",
             Self::Edit { .. } => "edit",
             Self::Copy { .. } => "copy",
@@ -712,6 +747,22 @@ fn dispatch(
             },
             out,
             err,
+        ),
+        Command::Sync {
+            provider,
+            dry_run,
+            prune,
+        } => sync::sync(
+            ctx,
+            interaction,
+            json,
+            env,
+            sync::Options {
+                provider: *provider,
+                dry_run: *dry_run,
+                prune: *prune,
+            },
+            out,
         ),
         Command::Doctor => doctor::doctor(ctx, json, out),
         Command::Edit { name } => edit::edit(ctx, interaction, json, env, name, out),

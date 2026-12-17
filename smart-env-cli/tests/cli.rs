@@ -19,6 +19,7 @@ fn smart_env(args: &[&str]) -> Output {
     let keys = MemoryStore::default();
     let session = MemoryStore::default();
     let clipboard = smart_env_cli::SystemClipboard::new(None);
+    let github = smart_env_cli::GitHub::new("http://127.0.0.1:9", || None);
     let mut ctx = Context {
         data: Some(DataPaths::from_root(dir.path().join("smart-env"))),
         keys: &keys,
@@ -32,6 +33,7 @@ fn smart_env(args: &[&str]) -> Output {
         private_temp_dir: None,
         clipboard: &clipboard,
         environ: &smart_env_cli::SystemEnviron,
+        github: &github,
         stdin: Box::new(std::io::empty()),
         runner: Box::new(smart_env_cli::ProcessRunner),
         shell: smart_env_cli::ShellEnv::default(),

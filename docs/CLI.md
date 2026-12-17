@@ -39,6 +39,7 @@ Project secrets without .env files
 | [`smart-env environment unprotect`](#smart-env-environment-unprotect) | Stop protecting an environment |
 | [`smart-env use`](#smart-env-use) | Choose the environment of this project directory on this device (smart-env.toml stays as it is); without an argument: show it |
 | [`smart-env export`](#smart-env-export) | Print the environment's variables with their values to stdout, for tools that read files (refuses a terminal without --reveal) |
+| [`smart-env sync`](#smart-env-sync) | Send the environment's variables to the secret store of a CI provider, one way: values are never read back. Shows what changes (names only) and asks first; the destination is [sync.github] in smart-env.toml |
 | [`smart-env doctor`](#smart-env-doctor) | Find what does not work on this device and how to fix it (data, keys, shell hook, project, plaintext left behind) |
 | [`smart-env edit`](#smart-env-edit) | Edit a variable's value in your editor ($VISUAL / $EDITOR); the file stays in memory-backed storage and is removed afterwards |
 | [`smart-env copy`](#smart-env-copy) | Copy a variable's value to the clipboard; cleared after 30 seconds |
@@ -634,6 +635,36 @@ docker run --env-file <(smart-env export) payments-api
 smart-env export --format json | jq -r 'keys[]'
 eval "$(smart-env export --format shell)"
 smart-env export --env prod --reveal > .env.backup
+```
+
+## `smart-env sync`
+
+Send the environment's variables to the secret store of a CI provider, one way: values are never read back. Shows what changes (names only) and asks first; the destination is [sync.github] in smart-env.toml
+
+```
+smart-env sync [OPTIONS] <PROVIDER>
+```
+
+| Argument | Description |
+|---|---|
+| `<PROVIDER>` | Where to send the variables Values: `github`. |
+| `--dry-run` | Only show what would change |
+| `--prune` | Delete variables that smart-env sent earlier and the environment no longer has; others are never deleted |
+
+**Examples**
+
+```sh
+smart-env sync github --env staging --dry-run   # only show what changes
+smart-env sync github --env staging
+smart-env sync github --env staging --prune     # also delete removed variables
+smart-env sync github --env prod --yes          # no confirmation
+
+# The destination in smart-env.toml; after changing it run: smart-env allow
+#   [sync.github]
+#   repository = "acme/payments"
+#   environments = { staging = "staging", prod = "production" }
+# Without GitHub environments, one environment for the whole repository:
+#   repository_secrets = "prod"
 ```
 
 ## `smart-env doctor`

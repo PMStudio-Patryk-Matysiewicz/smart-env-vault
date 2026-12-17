@@ -26,6 +26,8 @@ clap_complete = "4"
 getrandom = "0.4"
 
 [dev-dependencies]
+base64 = "0.22"
+crypto_box = { version = "0.9", features = ["seal"] }
 rusqlite = { version = "0.43", features = ["bundled"] }
 secrecy = "0.10"
 tempfile = "3"

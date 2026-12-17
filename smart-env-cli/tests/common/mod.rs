@@ -6,9 +6,13 @@ pub mod session;
 
 use secrecy::{ExposeSecret, SecretString};
 use smart_env_cli::{
-    ChildCommand, Clipboard, Context, Environ, Exit, Runner, Shell, ShellEnv, Terminal, execute,
+    ChildCommand, Clipboard, Context, Environ, Exit, Runner, Shell, ShellEnv, SyncError,
+    SyncTarget, Terminal, execute,
 };
-use smart_env_vault::{DataPaths, DeviceKey, KeyError, KeyStore, MemoryStore, Vault};
+use smart_env_vault::{
+    DataPaths, DeviceKey, KeyError, KeyStore, MemoryStore, SecretValue, SyncDestination, VarName,
+    Vault,
+};
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::ffi::OsString;
@@ -207,6 +211,109 @@ impl Environ for MemoryEnviron {
     }
 }
 
+// --- GitHub ---
+
+/// GitHub Actions secrets in memory. Like the real one it keeps names in
+/// upper case and refuses names starting with `GITHUB_`.
+#[derive(Default)]
+pub struct MemoryGitHub {
+    /// Name to value, by place: `firma/payments` (the whole repository) or
+    /// `firma/payments:staging` (an environment).
+    pub secrets: RefCell<BTreeMap<String, BTreeMap<String, String>>>,
+    /// Every request, in order: `list PLACE`, `put PLACE NAME`,
+    /// `delete PLACE NAME`. Refused ones too.
+    pub requests: RefCell<Vec<String>>,
+    /// Requests that fail, as written to `requests`.
+    pub failures: RefCell<BTreeMap<String, SyncError>>,
+}
+
+impl MemoryGitHub {
+    /// The secrets at `place`, as name and value pairs.
+    pub fn at(&self, place: &str) -> Vec<(String, String)> {
+        self.secrets
+            .borrow()
+            .get(place)
+            .map(|secrets| secrets.clone().into_iter().collect())
+            .unwrap_or_default()
+    }
+
+    /// Creates a secret the way someone does on the GitHub website.
+    pub fn set_by_hand(&self, place: &str, name: &str, value: &str) {
+        self.secrets
+            .borrow_mut()
+            .entry(place.to_owned())
+            .or_default()
+            .insert(name.to_owned(), value.to_owned());
+    }
+
+    /// Deletes a secret the way someone does on the GitHub website.
+    pub fn delete_by_hand(&self, place: &str, name: &str) {
+        let removed = self
+            .secrets
+            .borrow_mut()
+            .get_mut(place)
+            .and_then(|secrets| secrets.remove(name));
+        assert!(removed.is_some(), "{name} is not at {place}");
+    }
+
+    /// Requests that change something, since the last call.
+    pub fn take_writes(&self) -> Vec<String> {
+        let mut requests = std::mem::take(&mut *self.requests.borrow_mut());
+        requests.retain(|request| !request.starts_with("list "));
+        requests
+    }
+
+    fn place(destination: &SyncDestination) -> String {
+        assert_eq!(destination.provider, "github");
+        match &destination.environment {
+            Some(environment) => format!("{}:{environment}", destination.repository),
+            None => destination.repository.clone(),
+        }
+    }
+
+    fn request(&self, request: String) -> Result<(), SyncError> {
+        let failure = self.failures.borrow().get(&request).copied();
+        self.requests.borrow_mut().push(request);
+        failure.map_or(Ok(()), Err)
+    }
+}
+
+impl SyncTarget for MemoryGitHub {
+    fn names(&self, destination: &SyncDestination) -> Result<Vec<String>, SyncError> {
+        let place = Self::place(destination);
+        self.request(format!("list {place}"))?;
+        Ok(self.at(&place).into_iter().map(|(name, _)| name).collect())
+    }
+
+    fn put(
+        &self,
+        destination: &SyncDestination,
+        name: &VarName,
+        value: &SecretValue,
+    ) -> Result<(), SyncError> {
+        let place = Self::place(destination);
+        let name = name.as_str().to_ascii_uppercase();
+        self.request(format!("put {place} {name}"))?;
+        if name.starts_with("GITHUB_") {
+            return Err(SyncError::Status(422));
+        }
+        self.set_by_hand(&place, &name, value.expose());
+        Ok(())
+    }
+
+    fn delete(&self, destination: &SyncDestination, name: &str) -> Result<(), SyncError> {
+        let place = Self::place(destination);
+        let name = name.to_ascii_uppercase();
+        self.request(format!("delete {place} {name}"))?;
+        self.secrets
+            .borrow_mut()
+            .get_mut(&place)
+            .and_then(|secrets| secrets.remove(&name))
+            .map(drop)
+            .ok_or(SyncError::NotFound)
+    }
+}
+
 // --- runner ---
 
 /// What `run` started: program, arguments and the added variables.
@@ -282,6 +389,8 @@ pub struct Machine {
     pub clipboard: MemoryClipboard,
     /// Variables of the calling shell, for `dump`.
     pub environ: MemoryEnviron,
+    /// GitHub Actions secrets, for `sync github`.
+    pub github: MemoryGitHub,
     /// `$HOME`: an empty directory next to the data directory.
     pub home: PathBuf,
     /// `$SHELL`; `None` by default, so `setup` installs no hook unless a
@@ -370,6 +479,7 @@ impl Machine {
             private_temp_dir: Some(runtime),
             clipboard: MemoryClipboard::default(),
             environ: MemoryEnviron::default(),
+            github: MemoryGitHub::default(),
             home,
             shell: None,
             zdotdir: None,
@@ -394,6 +504,7 @@ impl Machine {
             private_temp_dir: self.private_temp_dir.clone(),
             clipboard: &self.clipboard,
             environ: &self.environ,
+            github: &self.github,
             stdin: Box::new(io::empty()),
             runner: Box::new(RecordingRunner {
                 launched: Rc::clone(&self.launched),

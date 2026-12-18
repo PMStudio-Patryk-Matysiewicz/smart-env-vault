@@ -30,6 +30,7 @@ mod lock;
 mod project_file;
 mod projects;
 mod reserved;
+mod rotate;
 mod run;
 mod setup;
 mod shell;

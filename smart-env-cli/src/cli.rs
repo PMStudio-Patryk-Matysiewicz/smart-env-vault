@@ -6,8 +6,8 @@ use clap::{Args, Parser, Subcommand, ValueEnum};
 
 use crate::{
     CliError, Context, EnvRef, Exit, Interaction, Shell, backup, check, completions, copy, diff,
-    doctor, dump, edit, export, hook, import, init, lock, projects, reserved, run, setup, status,
-    sync, trust, use_env, variables,
+    doctor, dump, edit, export, hook, import, init, lock, projects, reserved, rotate, run, setup,
+    status, sync, trust, use_env, variables,
 };
 
 /// `smart-env` command line.
@@ -465,6 +465,18 @@ pub enum Command {
         #[arg(long)]
         prune: bool,
     },
+    /// Give an environment a new encryption key: every value, removed ones
+    /// and history included, is re-encrypted, and revoked keys lose access.
+    /// Values, versions and history stay the same.
+    #[command(after_help = "Examples:
+  smart-env rotate --env payments/dev --dry-run   # only show what changes
+  smart-env rotate --env payments/dev
+  smart-env rotate --env prod --yes               # protected: no confirmation")]
+    Rotate {
+        /// Only show what would change (needs no key).
+        #[arg(long)]
+        dry_run: bool,
+    },
     /// Find what does not work on this device and how to fix it (data,
     /// keys, shell hook, project, plaintext left behind).
     #[command(after_help = "Examples:
@@ -592,6 +604,7 @@ impl Command {
             Self::Diff { .. } => "diff",
             Self::Export { .. } => "export",
             Self::Sync { .. } => "sync",
+            Self::Rotate { .. } => "rotate",
             Self::Doctor => "doctor",
             Self::Edit { .. } => "edit",
             Self::Copy { .. } => "copy",
@@ -764,6 +777,7 @@ fn dispatch(
             },
             out,
         ),
+        Command::Rotate { dry_run } => rotate::rotate(ctx, interaction, json, env, *dry_run, out),
         Command::Doctor => doctor::doctor(ctx, json, out),
         Command::Edit { name } => edit::edit(ctx, interaction, json, env, name, out),
         Command::Copy { name } => copy::copy(ctx, interaction, json, env, name, out),

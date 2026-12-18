@@ -300,6 +300,26 @@ pub struct Member {
     pub role: Role,
 }
 
+/// What a DEK rotation of one environment does ([`Vault::rotation_plan`])
+/// or did ([`Vault::rotate`]). Never carries a value.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Rotation {
+    /// The rotated environment.
+    pub environment: EnvironmentId,
+    /// Active DEK version before the rotation.
+    pub from: u32,
+    /// The new DEK version (`from + 1`).
+    pub to: u32,
+    /// Encrypted values re-encrypted with the new DEK: current, removed
+    /// and in history.
+    pub values: usize,
+    /// Who gets the new DEK: every active recipient, in the order added.
+    pub recipients: Vec<Recipient>,
+    /// Revoked recipients that hold an envelope of some DEK of the
+    /// environment and lose access with the rotation.
+    pub cut_off: Vec<Recipient>,
+}
+
 /// A public key the vault wraps environment DEKs for.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Recipient {
@@ -1837,6 +1857,38 @@ impl Vault {
             secrets.push((meta, value));
         }
         Ok(secrets)
+    }
+
+    /// What [`Vault::rotate`] would do now: next DEK version, how many
+    /// values it re-encrypts, who keeps and who loses access. Needs no key
+    /// and writes nothing.
+    ///
+    /// # Errors
+    /// [`VaultError::EnvironmentNotFound`] for an unknown environment.
+    pub fn rotation_plan(&self, env: EnvironmentId) -> Result<Rotation, VaultError> {
+        let _ = env;
+        todo!("F08 4: rotation plan")
+    }
+
+    /// Rotates the DEK of an environment in one transaction (F08 4): a new
+    /// DEK version wrapped for every active recipient, every value
+    /// (current, removed, in history) re-encrypted with it, older versions
+    /// retired and their envelopes deleted, so a revoked recipient loses
+    /// access here. Names, versions, history and times stay; the
+    /// [`revision`](Vault::revision) is incremented once.
+    ///
+    /// # Errors
+    /// [`VaultError::EnvironmentNotFound`], [`VaultError::NoRecipients`] if
+    /// no recipient is active, [`VaultError::Key`] (`Unwrap`) if `key`
+    /// cannot open a DEK version in use, [`VaultError::Secret`] (`Decrypt`)
+    /// for a damaged value. Nothing is written on error.
+    pub fn rotate(
+        &mut self,
+        env: EnvironmentId,
+        key: &impl Unwrapper,
+    ) -> Result<Rotation, VaultError> {
+        let _ = (env, key);
+        todo!("F08 4: DEK rotation")
     }
 
     /// Writes many secrets in one transaction: all or nothing. A name that

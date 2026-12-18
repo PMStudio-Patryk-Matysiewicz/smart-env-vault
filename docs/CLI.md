@@ -40,6 +40,7 @@ Project secrets without .env files
 | [`smart-env use`](#smart-env-use) | Choose the environment of this project directory on this device (smart-env.toml stays as it is); without an argument: show it |
 | [`smart-env export`](#smart-env-export) | Print the environment's variables with their values to stdout, for tools that read files (refuses a terminal without --reveal) |
 | [`smart-env sync`](#smart-env-sync) | Send the environment's variables to the secret store of a CI provider, one way: values are never read back. Shows what changes (names only) and asks first; the destination is [sync.github] in smart-env.toml |
+| [`smart-env rotate`](#smart-env-rotate) | Give an environment a new encryption key: every value, removed ones and history included, is re-encrypted, and revoked keys lose access. Values, versions and history stay the same |
 | [`smart-env doctor`](#smart-env-doctor) | Find what does not work on this device and how to fix it (data, keys, shell hook, project, plaintext left behind) |
 | [`smart-env edit`](#smart-env-edit) | Edit a variable's value in your editor ($VISUAL / $EDITOR); the file stays in memory-backed storage and is removed afterwards |
 | [`smart-env copy`](#smart-env-copy) | Copy a variable's value to the clipboard; cleared after 30 seconds |
@@ -665,6 +666,26 @@ smart-env sync github --env prod --yes          # no confirmation
 #   environments = { staging = "staging", prod = "production" }
 # Without GitHub environments, one environment for the whole repository:
 #   repository_secrets = "prod"
+```
+
+## `smart-env rotate`
+
+Give an environment a new encryption key: every value, removed ones and history included, is re-encrypted, and revoked keys lose access. Values, versions and history stay the same
+
+```
+smart-env rotate [OPTIONS]
+```
+
+| Argument | Description |
+|---|---|
+| `--dry-run` | Only show what would change (needs no key) |
+
+**Examples**
+
+```sh
+smart-env rotate --env payments/dev --dry-run   # only show what changes
+smart-env rotate --env payments/dev
+smart-env rotate --env prod --yes               # protected: no confirmation
 ```
 
 ## `smart-env doctor`

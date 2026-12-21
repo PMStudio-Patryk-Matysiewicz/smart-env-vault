@@ -17,6 +17,7 @@ use serde_json::json;
 use smart_env_vault::{SecretValue, VarName};
 use zeroize::Zeroizing;
 
+use crate::audit::Trail;
 use crate::init::{ask_yes, environment_of, warning_text};
 use crate::keys::device_key;
 use crate::reserved::is_reserved;
@@ -30,6 +31,7 @@ pub(crate) fn run(
     json: bool,
     env: Option<&EnvRef>,
     file: &Path,
+    trail: &mut Trail,
     out: &mut dyn Write,
 ) -> Result<Exit, CliError> {
     let label = file.to_string_lossy().into_owned();
@@ -57,6 +59,15 @@ pub(crate) fn run(
         }
     })?);
     let parsed = Dotenv::parse(&bytes).map_err(|error| env_file_invalid(&label, &error))?;
+    trail.begin(
+        "import",
+        Some(&target),
+        parsed
+            .entries
+            .iter()
+            .map(|entry| entry.name.clone())
+            .collect(),
+    );
     target::confirm_protected(ctx, interaction, &target)?;
     if interaction == Interaction::NonInteractive {
         return Err(CliError::confirmation_required(
@@ -106,6 +117,7 @@ pub(crate) fn run(
 
     let mut entries = added;
     entries.append(&mut changed);
+    trail.names(entries.iter().map(|(name, _)| name.clone()).collect());
     if !entries.is_empty() {
         vault.import(env_id, &entries, &key)?;
         let stored: HashMap<VarName, SecretValue> = vault

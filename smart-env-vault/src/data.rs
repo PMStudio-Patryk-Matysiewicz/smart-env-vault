@@ -6,7 +6,7 @@ use std::{
 };
 use thiserror::Error;
 
-const STATE_SCHEMA_VERSION: i64 = 6;
+const STATE_SCHEMA_VERSION: i64 = 7;
 
 /// Schema 2: shell hook trust (`smart-env allow` / `deny`).
 const STATE_SCHEMA_2: &str = "
@@ -53,6 +53,24 @@ const STATE_SCHEMA_6: &str = "
         sent_at INTEGER NOT NULL,
         PRIMARY KEY (provider, repository, environment, name)
     ) STRICT;
+";
+
+/// Schema 7: local audit log (F08 3): what was done on this device, names
+/// only, never a value. `names` holds one variable name per line.
+const STATE_SCHEMA_7: &str = "
+    CREATE TABLE audit (
+        id INTEGER PRIMARY KEY,
+        at INTEGER NOT NULL,
+        command TEXT NOT NULL,
+        project_id TEXT,
+        environment_id TEXT,
+        target TEXT,
+        names TEXT NOT NULL,
+        outcome TEXT NOT NULL CHECK (outcome IN ('done', 'refused')),
+        reason TEXT,
+        detail TEXT
+    ) STRICT;
+    CREATE INDEX audit_environment ON audit (environment_id, id);
 ";
 
 /// Schema 3: consent to pass reserved names (`smart-env allow --var`).
@@ -346,6 +364,7 @@ impl StateStore {
         tx.execute_batch(STATE_SCHEMA_4)?;
         tx.execute_batch(STATE_SCHEMA_5)?;
         tx.execute_batch(STATE_SCHEMA_6)?;
+        tx.execute_batch(STATE_SCHEMA_7)?;
         tx.pragma_update(None, "user_version", STATE_SCHEMA_VERSION)?;
         tx.commit()?;
         Ok(Self { conn })
@@ -364,16 +383,24 @@ impl StateStore {
                 STATE_SCHEMA_4,
                 STATE_SCHEMA_5,
                 STATE_SCHEMA_6,
+                STATE_SCHEMA_7,
             ],
             2 => &[
                 STATE_SCHEMA_3,
                 STATE_SCHEMA_4,
                 STATE_SCHEMA_5,
                 STATE_SCHEMA_6,
+                STATE_SCHEMA_7,
             ],
-            3 => &[STATE_SCHEMA_4, STATE_SCHEMA_5, STATE_SCHEMA_6],
-            4 => &[STATE_SCHEMA_5, STATE_SCHEMA_6],
-            5 => &[STATE_SCHEMA_6],
+            3 => &[
+                STATE_SCHEMA_4,
+                STATE_SCHEMA_5,
+                STATE_SCHEMA_6,
+                STATE_SCHEMA_7,
+            ],
+            4 => &[STATE_SCHEMA_5, STATE_SCHEMA_6, STATE_SCHEMA_7],
+            5 => &[STATE_SCHEMA_6, STATE_SCHEMA_7],
+            6 => &[STATE_SCHEMA_7],
             _ => return Err(DataPathsError::UnsupportedState),
         };
         if !upgrades.is_empty() {
@@ -744,8 +771,28 @@ impl StateStore {
     /// # Errors
     /// Storage errors (e.g. a read-only state file).
     pub fn record_audit(&self, event: &AuditEvent) -> Result<(), DataPathsError> {
-        let _ = event;
-        todo!("F08 3: audit table, schema 7")
+        let names: Vec<&str> = event.names.iter().map(VarName::as_str).collect();
+        let outcome = match event.outcome {
+            AuditOutcome::Done => "done",
+            AuditOutcome::Refused => "refused",
+        };
+        self.conn.execute(
+            "INSERT INTO audit (at, command, project_id, environment_id, target, names,
+                                outcome, reason, detail)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+            rusqlite::params![
+                unix_now(),
+                event.command,
+                event.project.map(|id| id.to_string()),
+                event.environment.map(|id| id.to_string()),
+                event.target,
+                names.join("\n"),
+                outcome,
+                event.reason,
+                event.detail,
+            ],
+        )?;
+        Ok(())
     }
 
     /// Entries matching `query`, newest first.
@@ -754,8 +801,70 @@ impl StateStore {
     /// Storage errors; [`DataPathsError::UnsupportedState`] for a damaged
     /// entry.
     pub fn audit(&self, query: &AuditQuery) -> Result<Vec<AuditEntry>, DataPathsError> {
-        let _ = query;
-        todo!("F08 3: audit query")
+        let limit = query
+            .limit
+            .map_or(-1, |limit| i64::try_from(limit).unwrap_or(i64::MAX));
+        let mut statement = self.conn.prepare(
+            "SELECT id, datetime(at, 'unixepoch'), command, project_id, environment_id, target,
+                    names, outcome, reason, detail
+               FROM audit
+              WHERE (?1 IS NULL OR environment_id = ?1) AND (?2 IS NULL OR at >= ?2)
+              ORDER BY id DESC
+              LIMIT ?3",
+        )?;
+        let rows = statement.query_map(
+            rusqlite::params![
+                query.environment.map(|id| id.to_string()),
+                query.since,
+                limit
+            ],
+            |row| {
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, Option<String>>(3)?,
+                    row.get::<_, Option<String>>(4)?,
+                    row.get::<_, Option<String>>(5)?,
+                    row.get::<_, String>(6)?,
+                    row.get::<_, String>(7)?,
+                    row.get::<_, Option<String>>(8)?,
+                    row.get::<_, Option<String>>(9)?,
+                ))
+            },
+        )?;
+        rows.map(|row| {
+            let (id, at, command, project, environment, target, names, outcome, reason, detail) =
+                row?;
+            let damaged = |_| DataPathsError::UnsupportedState;
+            Ok(AuditEntry {
+                id,
+                at,
+                event: AuditEvent {
+                    command,
+                    project: project.map(|id| id.parse()).transpose().map_err(damaged)?,
+                    environment: environment
+                        .map(|id| id.parse())
+                        .transpose()
+                        .map_err(damaged)?,
+                    target,
+                    names: names
+                        .split('\n')
+                        .filter(|name| !name.is_empty())
+                        .map(VarName::parse)
+                        .collect::<Result<_, _>>()
+                        .map_err(|_| DataPathsError::UnsupportedState)?,
+                    outcome: match outcome.as_str() {
+                        "done" => AuditOutcome::Done,
+                        "refused" => AuditOutcome::Refused,
+                        _ => return Err(DataPathsError::UnsupportedState),
+                    },
+                    reason,
+                    detail,
+                },
+            })
+        })
+        .collect()
     }
 }
 

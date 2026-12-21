@@ -11,6 +11,7 @@ use std::io::Write;
 use smart_env_vault::{Access, SecretValue};
 use zeroize::Zeroizing;
 
+use crate::audit::Trail;
 use crate::keys::device_key;
 use crate::reserved::{Consent, consent, is_reserved};
 use crate::target::{self, Target};
@@ -29,12 +30,16 @@ pub(crate) struct Options {
 /// Runs `export` for the environment chosen by `env`.
 ///
 /// Every refusal comes before the key is used, so stdout stays empty.
+// Crate-private; the context, the global flags, the audit trail and each
+// argument of the command.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn export(
     ctx: &mut Context<'_>,
     interaction: Interaction,
     json: bool,
     env: Option<&EnvRef>,
     options: Options,
+    trail: &mut Trail,
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> Result<Exit, CliError> {
@@ -44,6 +49,8 @@ pub(crate) fn export(
         FormatArg::Dotenv
     });
     let (vault, target) = target::resolve(ctx, env)?;
+    trail.begin("export", Some(&target), Vec::new());
+    trail.detail(format_name(format));
     if target.environment.access == Access::Proxied {
         return Err(environment_proxied(&target));
     }
@@ -59,6 +66,7 @@ pub(crate) fn export(
     let mut skipped = Vec::new();
     let mut changed = Vec::new();
     let mut exported: Vec<(String, SecretValue)> = Vec::new();
+    let mut exported_names = Vec::new();
     for (meta, value) in variables {
         let name = meta.name.as_str().to_owned();
         if is_reserved(&name) && !options.include_reserved {
@@ -74,8 +82,10 @@ pub(crate) fn export(
                 }
             }
         }
+        exported_names.push(meta.name);
         exported.push((name, value));
     }
+    trail.names(exported_names);
 
     for warning in &target.warnings {
         let _ = writeln!(err, "! {warning}");
@@ -97,6 +107,15 @@ pub(crate) fn export(
     let _ = out.write_all(text.as_bytes());
     let _ = out.flush();
     Ok(Exit::Success)
+}
+
+/// `dotenv`, `json`, `shell`: the `--format` value, for the audit log.
+fn format_name(format: FormatArg) -> &'static str {
+    match format {
+        FormatArg::Dotenv => "dotenv",
+        FormatArg::Json => "json",
+        FormatArg::Shell => "shell",
+    }
 }
 
 /// The whole output, kept in memory that is wiped when dropped.

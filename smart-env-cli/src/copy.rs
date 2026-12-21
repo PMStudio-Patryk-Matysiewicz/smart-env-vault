@@ -14,6 +14,7 @@ use serde_json::json;
 use sha2::{Digest, Sha256};
 use smart_env_vault::{Access, VarName, VaultError};
 
+use crate::audit::Trail;
 use crate::export::environment_proxied;
 use crate::keys::device_key;
 use crate::target;
@@ -31,10 +32,12 @@ pub(crate) fn copy(
     json: bool,
     env: Option<&EnvRef>,
     name: &str,
+    trail: &mut Trail,
     out: &mut dyn Write,
 ) -> Result<Exit, CliError> {
     let name = VarName::parse(name).map_err(|error| CliError::from(VaultError::Secret(error)))?;
     let (vault, target) = target::resolve(ctx, env)?;
+    trail.begin("copy", Some(&target), vec![name.clone()]);
     if target.environment.access == Access::Proxied {
         return Err(environment_proxied(&target));
     }

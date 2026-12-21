@@ -485,8 +485,8 @@ pub enum Command {
   smart-env audit --since 24h --limit 200 --json")]
     Audit {
         /// Only entries from this period: 30m, 24h, 7d.
-        #[arg(long, value_name = "DURATION")]
-        since: Option<String>,
+        #[arg(long, value_name = "DURATION", value_parser = audit::parse_since)]
+        since: Option<u64>,
         /// At most this many entries, the newest (default: 50).
         #[arg(long, value_name = "N", value_parser = clap::value_parser!(u32).range(1..))]
         limit: Option<u32>,
@@ -504,7 +504,7 @@ pub enum Command {
         #[arg(long)]
         staged: bool,
         /// Every commit of the repository instead of the work tree.
-        #[arg(long)]
+        #[arg(long, conflicts_with = "staged")]
         history: bool,
     },
     /// Find what does not work on this device and how to fix it (data,
@@ -675,7 +675,10 @@ where
     let result = match parsed {
         Ok(cli) => {
             let interaction = Interaction::detect(cli.global.yes, ctx.terminal.is_some());
-            dispatch(&cli, ctx, interaction, json, out, err)
+            let mut trail = audit::Trail::default();
+            let result = dispatch(&cli, ctx, interaction, json, &mut trail, out, err);
+            trail.finish(&result, ctx.data.as_ref(), err);
+            result
         }
         Err(error)
             if matches!(
@@ -716,26 +719,39 @@ fn dispatch(
     ctx: &mut Context<'_>,
     interaction: Interaction,
     json: bool,
+    trail: &mut audit::Trail,
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> Result<Exit, CliError> {
     let env = cli.global.env.as_ref();
     match &cli.command {
-        Command::Setup => setup::run(ctx, interaction, json, out),
-        Command::Init => init::run(ctx, interaction, json, env, out),
-        Command::Import { file } => import::run(ctx, interaction, json, env, file, out),
+        Command::Setup => setup::run(ctx, interaction, json, trail, out),
+        Command::Init => init::run(ctx, interaction, json, env, trail, out),
+        Command::Import { file } => import::run(ctx, interaction, json, env, file, trail, out),
         Command::Set {
             name,
             stdin,
             inject,
-        } => variables::set(ctx, interaction, json, env, name, *stdin, *inject, out),
+        } => variables::set(
+            ctx,
+            interaction,
+            json,
+            env,
+            name,
+            *stdin,
+            *inject,
+            trail,
+            out,
+        ),
         Command::Ls => variables::ls(ctx, json, env, out),
-        Command::Rm { name } => variables::rm(ctx, interaction, json, env, name, out),
+        Command::Rm { name } => variables::rm(ctx, interaction, json, env, name, trail, out),
         Command::Rename { from, to } => {
-            variables::rename(ctx, interaction, json, env, from, to, out)
+            variables::rename(ctx, interaction, json, env, from, to, trail, out)
         }
         Command::History { name } => variables::history(ctx, json, env, name, out),
-        Command::Undo { name, to } => variables::undo(ctx, interaction, json, env, name, *to, out),
+        Command::Undo { name, to } => {
+            variables::undo(ctx, interaction, json, env, name, *to, trail, out)
+        }
         Command::Run {
             only,
             except,
@@ -745,12 +761,12 @@ fn dispatch(
         Command::Lock => lock::lock(ctx, json, out),
         Command::Allow {
             var: Some(name), ..
-        } => reserved::allow_var(ctx, json, env, name, out),
-        Command::Allow { dir, var: None } => trust::allow(ctx, json, dir.as_deref(), out),
+        } => reserved::allow_var(ctx, json, env, name, trail, out),
+        Command::Allow { dir, var: None } => trust::allow(ctx, json, dir.as_deref(), trail, out),
         Command::Deny {
             var: Some(name), ..
-        } => reserved::deny_var(ctx, json, env, name, out),
-        Command::Deny { dir, var: None } => trust::deny(ctx, json, dir.as_deref(), out),
+        } => reserved::deny_var(ctx, json, env, name, trail, out),
+        Command::Deny { dir, var: None } => trust::deny(ctx, json, dir.as_deref(), trail, out),
         Command::Hook { shell } => hook::hook(ctx, *shell, out),
         Command::HookEnv {
             shell,
@@ -768,9 +784,11 @@ fn dispatch(
         }
         Command::AutoActivate { mode } => hook::auto_activate(ctx, json, *mode == OnOff::On, out),
         Command::Status => status::status(ctx, json, out),
-        Command::Project { action } => projects::project(ctx, interaction, json, action, out),
+        Command::Project { action } => {
+            projects::project(ctx, interaction, json, action, trail, out)
+        }
         Command::Environment { action } => {
-            projects::environment(ctx, interaction, json, action, out)
+            projects::environment(ctx, interaction, json, action, trail, out)
         }
         Command::Use { environment, reset } => {
             use_env::use_env(ctx, json, environment.as_deref(), *reset, out)
@@ -790,6 +808,7 @@ fn dispatch(
                 reveal: *reveal,
                 include_reserved: *include_reserved,
             },
+            trail,
             out,
             err,
         ),
@@ -807,16 +826,17 @@ fn dispatch(
                 dry_run: *dry_run,
                 prune: *prune,
             },
+            trail,
             out,
         ),
-        Command::Rotate { dry_run } => rotate::rotate(ctx, interaction, json, env, *dry_run, out),
-        Command::Audit { since, limit } => {
-            audit::audit(ctx, json, env, since.as_deref(), *limit, out)
+        Command::Rotate { dry_run } => {
+            rotate::rotate(ctx, interaction, json, env, *dry_run, trail, out)
         }
+        Command::Audit { since, limit } => audit::audit(ctx, json, env, *since, *limit, out),
         Command::Scan { staged, history } => scan::scan(ctx, json, env, *staged, *history, out),
         Command::Doctor => doctor::doctor(ctx, json, out),
-        Command::Edit { name } => edit::edit(ctx, interaction, json, env, name, out),
-        Command::Copy { name } => copy::copy(ctx, interaction, json, env, name, out),
+        Command::Edit { name } => edit::edit(ctx, interaction, json, env, name, trail, out),
+        Command::Copy { name } => copy::copy(ctx, interaction, json, env, name, trail, out),
         Command::ClipboardClear { after } => copy::clipboard_clear(ctx, *after),
         Command::Completions { shell } => completions::completions(*shell, out),
         Command::Check { file } => check::check(ctx, json, file.as_deref(), out),
@@ -828,9 +848,9 @@ fn dispatch(
             action: BackupAction::Verify { file },
         } => backup::verify(ctx, json, file, out),
         Command::Restore { file, dry_run } => {
-            backup::restore(ctx, interaction, json, file, *dry_run, out)
+            backup::restore(ctx, interaction, json, file, *dry_run, trail, out)
         }
-        Command::Recover { file } => backup::recover(ctx, json, file, out),
+        Command::Recover { file } => backup::recover(ctx, json, file, trail, out),
     }
 }
 

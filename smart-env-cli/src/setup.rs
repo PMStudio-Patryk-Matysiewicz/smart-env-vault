@@ -15,6 +15,7 @@ use smart_env_vault::{
 };
 use zeroize::Zeroizing;
 
+use crate::audit::Trail;
 use crate::hook::{self, Installed};
 use crate::keys::{device_key_missing, key_error, no_data_directory};
 use crate::lock::unlocked_line;
@@ -54,6 +55,7 @@ pub(crate) fn run(
     ctx: &mut Context<'_>,
     interaction: Interaction,
     json: bool,
+    trail: &mut Trail,
     out: &mut dyn Write,
 ) -> Result<Exit, CliError> {
     let data = ctx.data.clone().ok_or_else(no_data_directory)?;
@@ -158,6 +160,7 @@ pub(crate) fn run(
         lines.push("Next, in your project directory: smart-env init".to_owned());
         lines
     });
+    trail.record("setup", None, Vec::new(), None);
     Ok(Exit::Success)
 }
 

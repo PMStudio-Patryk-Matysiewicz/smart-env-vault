@@ -303,7 +303,7 @@ fn state_schema_3_is_upgraded_keeping_var_consent() {
         let conn = rusqlite::Connection::open(paths.state_db()).unwrap();
         conn.execute_batch(
             "DROP TABLE IF EXISTS settings; DROP TABLE IF EXISTS env_choice;
-             DROP TABLE IF EXISTS sync_sent;
+             DROP TABLE IF EXISTS sync_sent; DROP TABLE IF EXISTS audit;
              PRAGMA user_version = 3;",
         )
         .unwrap();
@@ -438,7 +438,7 @@ fn state_schema_4_is_upgraded_keeping_settings_and_trust() {
         drop(state);
         let conn = rusqlite::Connection::open(paths.state_db()).unwrap();
         conn.execute_batch(
-            "DROP TABLE IF EXISTS env_choice; DROP TABLE IF EXISTS sync_sent;
+            "DROP TABLE IF EXISTS env_choice; DROP TABLE IF EXISTS sync_sent; DROP TABLE IF EXISTS audit;
              PRAGMA user_version = 4;",
         )
         .unwrap();
@@ -554,7 +554,10 @@ fn state_schema_5_is_upgraded_keeping_the_chosen_environment() {
         drop(state);
         rusqlite::Connection::open(paths.state_db())
             .unwrap()
-            .execute_batch("DROP TABLE IF EXISTS sync_sent; PRAGMA user_version = 5;")
+            .execute_batch(
+                "DROP TABLE IF EXISTS sync_sent; DROP TABLE IF EXISTS audit;
+             PRAGMA user_version = 5;",
+            )
             .unwrap();
     }
 

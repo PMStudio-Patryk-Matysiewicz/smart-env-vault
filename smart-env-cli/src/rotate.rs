@@ -7,6 +7,7 @@ use std::io::Write;
 use serde_json::json;
 use smart_env_vault::{Recipient, Rotation};
 
+use crate::audit::Trail;
 use crate::keys::device_key;
 use crate::target::{self, Target};
 use crate::variables::{count, print_json, print_warnings, warnings};
@@ -22,6 +23,7 @@ pub(crate) fn rotate(
     json: bool,
     env: Option<&EnvRef>,
     dry_run: bool,
+    trail: &mut Trail,
     out: &mut dyn Write,
 ) -> Result<Exit, CliError> {
     let (mut vault, target) = target::resolve(ctx, env)?;
@@ -33,9 +35,11 @@ pub(crate) fn rotate(
         return Ok(Exit::Success);
     }
 
+    trail.begin("rotate", Some(&target), Vec::new());
     target::confirm_protected(ctx, interaction, &target)?;
     let key = device_key(ctx)?;
     let done = vault.rotate(env_id, &key)?;
+    trail.detail(format!("key version {}", done.to));
     report(out, json, &target, &done, false);
     Ok(Exit::Success)
 }

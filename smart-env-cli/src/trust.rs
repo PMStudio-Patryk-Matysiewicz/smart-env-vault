@@ -13,6 +13,7 @@ use serde_json::json;
 use sha2::{Digest, Sha256};
 use smart_env_vault::{DataPaths, DataPathsError, TrustDecision, Vault};
 
+use crate::audit::Trail;
 use crate::hook::display;
 use crate::keys::{no_data_directory, not_set_up};
 use crate::{CliError, Context, Exit, ProjectFile, ProjectFileError};
@@ -72,11 +73,14 @@ pub(crate) fn allow(
     ctx: &mut Context<'_>,
     json: bool,
     dir: Option<&Path>,
+    trail: &mut Trail,
     out: &mut dyn Write,
 ) -> Result<Exit, CliError> {
     let start = start_dir(ctx, dir)?;
     let data = set_up(ctx)?;
     let project = ProjectDir::find(&start)?;
+    trail.begin("allow", None, Vec::new());
+    trail.detail(project.dir.display().to_string());
     // Only projects of this vault: allowing an unknown one has no effect,
     // and a mismatched id is exactly what a tampered file looks like.
     let resolved = project.file.resolve(&Vault::open(data.vault_db())?)?;
@@ -130,12 +134,15 @@ pub(crate) fn deny(
     ctx: &mut Context<'_>,
     json: bool,
     dir: Option<&Path>,
+    trail: &mut Trail,
     out: &mut dyn Write,
 ) -> Result<Exit, CliError> {
     let start = start_dir(ctx, dir)?;
     let data = set_up(ctx)?;
     // Not resolved against the vault: denying a foreign project must work.
     let project = ProjectDir::find(&start)?;
+    trail.begin("deny", None, Vec::new());
+    trail.detail(project.dir.display().to_string());
     data.state()
         .map_err(state_error)?
         .set_trust(&project.dir, &TrustDecision::Denied)

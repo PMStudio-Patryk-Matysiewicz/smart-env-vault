@@ -598,13 +598,50 @@ fn restore_leaves_state_db_untouched() {
     let (m, path) = changed_after_backup();
     ok(&m, &["allow"]);
     ok(&m, &["use", "staging"]);
-    let before = std::fs::read(m.state_db()).unwrap();
+    let before = device_state(&m);
 
     ok(&m, &["restore", arg(&path), "--yes"]);
 
-    assert_eq!(std::fs::read(m.state_db()).unwrap(), before);
+    // Everything but the audit log, which records the restore (F08 3).
+    assert_eq!(device_state(&m), before);
     let run = ok(&m, &["use", "--json"]);
     assert_eq!(json(&run.stdout)["environment"], "staging");
+    let run = ok(&m, &["audit", "--json", "--limit", "1"]);
+    assert_eq!(json(&run.stdout)["entries"][0]["command"], "restore");
+}
+
+/// Every row of every table of `state.db` except `audit`, in a stable order.
+fn device_state(m: &Machine) -> Vec<(String, Vec<String>)> {
+    let db = rusqlite::Connection::open(m.state_db()).unwrap();
+    let tables: Vec<String> = db
+        .prepare(
+            "SELECT name FROM sqlite_master
+              WHERE type = 'table' AND name <> 'audit' ORDER BY name",
+        )
+        .unwrap()
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap();
+    tables
+        .into_iter()
+        .map(|table| {
+            let mut statement = db
+                .prepare(&format!("SELECT * FROM {table} ORDER BY 1"))
+                .unwrap();
+            let columns = statement.column_count();
+            let rows: Vec<String> = statement
+                .query_map([], |row| {
+                    let values: Vec<rusqlite::types::Value> =
+                        (0..columns).map(|i| row.get(i)).collect::<Result<_, _>>()?;
+                    Ok(format!("{values:?}"))
+                })
+                .unwrap()
+                .collect::<rusqlite::Result<_>>()
+                .unwrap();
+            (table, rows)
+        })
+        .collect()
 }
 
 #[test]

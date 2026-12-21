@@ -157,6 +157,8 @@ Found files:
 | `hook bash\|zsh\|fish` | Print the shell integration script |
 | `unlock` / `lock` | Machines without a keychain: unlock the key for a session (8 h) |
 | `rotate` | Give an environment a new encryption key: values and history re-encrypted, revoked keys lose access (`--dry-run` to preview) |
+| `scan` | Find `.env` files, key formats and exact vault values in the repository (`--staged` for a pre-commit hook, `--history` for every commit) |
+| `audit` | What was done on this device: changes, revealed values, sends, consents and refusals, names only |
 | `backup create\|verify` / `restore` | Back up the vault to a file, check a backup, restore one |
 | `recover FILE` | New machine: restore access from a backup with your recovery key |
 | `doctor` | Check this machine (permissions, keys, recovery key, hook, project, plaintext) and print the command that fixes each problem |

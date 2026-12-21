@@ -7,6 +7,7 @@ use std::io::Write;
 use serde_json::json;
 use smart_env_vault::{EnvKind, EnvironmentId, ProjectId, Vault};
 
+use crate::audit::Trail;
 use crate::init::kind_of;
 use crate::keys::{no_data_directory, not_set_up};
 use crate::target::{self, Target, ask_no, no_current_directory, project_not_found};
@@ -22,13 +23,14 @@ pub(crate) fn project(
     interaction: Interaction,
     json: bool,
     action: &ProjectAction,
+    trail: &mut Trail,
     out: &mut dyn Write,
 ) -> Result<Exit, CliError> {
     match action {
         ProjectAction::Ls => project_ls(ctx, json, out),
-        ProjectAction::Create { name } => project_create(ctx, json, name, out),
-        ProjectAction::Rename { from, to } => project_rename(ctx, json, from, to, out),
-        ProjectAction::Rm { name } => project_rm(ctx, interaction, json, name, out),
+        ProjectAction::Create { name } => project_create(ctx, json, name, trail, out),
+        ProjectAction::Rename { from, to } => project_rename(ctx, json, from, to, trail, out),
+        ProjectAction::Rm { name } => project_rm(ctx, interaction, json, name, trail, out),
     }
 }
 
@@ -38,6 +40,7 @@ pub(crate) fn environment(
     interaction: Interaction,
     json: bool,
     action: &EnvironmentAction,
+    trail: &mut Trail,
     out: &mut dyn Write,
 ) -> Result<Exit, CliError> {
     match action {
@@ -46,16 +49,18 @@ pub(crate) fn environment(
             environment,
             kind,
             protected,
-        } => environment_create(ctx, json, environment, *kind, *protected, out),
-        EnvironmentAction::Rename { from, to } => environment_rename(ctx, json, from, to, out),
+        } => environment_create(ctx, json, environment, *kind, *protected, trail, out),
+        EnvironmentAction::Rename { from, to } => {
+            environment_rename(ctx, json, from, to, trail, out)
+        }
         EnvironmentAction::Rm { environment } => {
-            environment_rm(ctx, interaction, json, environment, out)
+            environment_rm(ctx, interaction, json, environment, trail, out)
         }
         EnvironmentAction::Protect { environment } => {
-            protect(ctx, interaction, json, environment, true, out)
+            protect(ctx, interaction, json, environment, true, trail, out)
         }
         EnvironmentAction::Unprotect { environment } => {
-            protect(ctx, interaction, json, environment, false, out)
+            protect(ctx, interaction, json, environment, false, trail, out)
         }
     }
 }
@@ -110,10 +115,12 @@ fn project_create(
     ctx: &Context<'_>,
     json: bool,
     name: &str,
+    trail: &mut Trail,
     out: &mut dyn Write,
 ) -> Result<Exit, CliError> {
     let mut vault = open(ctx)?;
     let id = vault.create_project(name)?;
+    trail.begin_project("project create", id, name);
     if json {
         print_json(
             out,
@@ -133,11 +140,14 @@ fn project_rename(
     json: bool,
     from: &str,
     to: &str,
+    trail: &mut Trail,
     out: &mut dyn Write,
 ) -> Result<Exit, CliError> {
     let mut vault = open(ctx)?;
     let id = find_project(&vault, from)?;
     vault.rename_project(id, to)?;
+    trail.begin_project("project rename", id, to);
+    trail.detail(format!("{from} → {to}"));
     if json {
         print_json(out, json!({ "status": "renamed", "from": from, "to": to }));
     } else {
@@ -154,10 +164,12 @@ fn project_rm(
     interaction: Interaction,
     json: bool,
     name: &str,
+    trail: &mut Trail,
     out: &mut dyn Write,
 ) -> Result<Exit, CliError> {
     let mut vault = open(ctx)?;
     let id = find_project(&vault, name)?;
+    trail.begin_project("project rm", id, name);
     let environments = vault.environments(id)?;
     let mut parts = Vec::new();
     for env in &environments {
@@ -271,6 +283,7 @@ fn environment_create(
     environment: &EnvRef,
     kind: Option<KindArg>,
     protected: bool,
+    trail: &mut Trail,
     out: &mut dyn Write,
 ) -> Result<Exit, CliError> {
     let mut vault = open(ctx)?;
@@ -282,6 +295,13 @@ fn environment_create(
     if protected {
         vault.set_protected(id, true)?;
     }
+    trail.record_environment(
+        "environment create",
+        project_id,
+        id,
+        format!("{project}/{name}"),
+        Vec::new(),
+    );
 
     if json {
         print_json(
@@ -307,10 +327,13 @@ fn environment_rename(
     json: bool,
     from: &EnvRef,
     to: &str,
+    trail: &mut Trail,
     out: &mut dyn Write,
 ) -> Result<Exit, CliError> {
     let (mut vault, target) = target::resolve(ctx, Some(from))?;
     vault.rename_environment(target.environment.id, to)?;
+    trail.begin("environment rename", Some(&target), Vec::new());
+    trail.detail(format!("{} → {to}", target.environment.name));
 
     let mut warnings = target.warnings.clone();
     if names_here(ctx, &target) {
@@ -343,9 +366,11 @@ fn environment_rm(
     interaction: Interaction,
     json: bool,
     environment: &EnvRef,
+    trail: &mut Trail,
     out: &mut dyn Write,
 ) -> Result<Exit, CliError> {
     let (mut vault, target) = target::resolve(ctx, Some(environment))?;
+    trail.begin("environment rm", Some(&target), Vec::new());
     let label = target.label();
     let name = target.environment.name.clone();
     let variables = vault.list(target.environment.id)?.len();
@@ -393,9 +418,16 @@ fn protect(
     json: bool,
     environment: &EnvRef,
     on: bool,
+    trail: &mut Trail,
     out: &mut dyn Write,
 ) -> Result<Exit, CliError> {
     let (mut vault, target) = target::resolve(ctx, Some(environment))?;
+    let command = if on {
+        "environment protect"
+    } else {
+        "environment unprotect"
+    };
+    trail.begin(command, Some(&target), Vec::new());
     let label = target.label();
     if !on && target.environment.protected {
         let question = format!(

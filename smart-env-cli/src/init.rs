@@ -25,6 +25,7 @@ use serde_json::json;
 use smart_env_vault::{EnvKind, NewEnvironment, SecretValue, VarName, Vault};
 use zeroize::Zeroizing;
 
+use crate::audit::Trail;
 use crate::env_ref::is_valid_part;
 use crate::keys::{device_key, no_data_directory};
 use crate::reserved::is_reserved;
@@ -45,6 +46,7 @@ pub(crate) fn run(
     interaction: Interaction,
     json: bool,
     env: Option<&EnvRef>,
+    trail: &mut Trail,
     out: &mut dyn Write,
 ) -> Result<Exit, CliError> {
     let dir = ctx.current_dir.clone().ok_or_else(no_current_directory)?;
@@ -69,9 +71,9 @@ pub(crate) fn run(
         // Same path and output as `smart-env setup`; with --json only the
         // init report is printed.
         if json {
-            setup::run(ctx, interaction, true, &mut io::sink())?;
+            setup::run(ctx, interaction, true, trail, &mut io::sink())?;
         } else {
-            setup::run(ctx, interaction, false, out)?;
+            setup::run(ctx, interaction, false, trail, out)?;
         }
     }
     let key = device_key(ctx)?;
@@ -206,6 +208,17 @@ pub(crate) fn run(
     let (project_id, ids) = vault.import_project(&project, &environments)?;
     for (id, merged) in ids.iter().zip(&merged.environments) {
         verify(&vault.read_all(*id, &key)?, &merged.entries)?;
+        trail.record_environment(
+            "init",
+            project_id,
+            *id,
+            format!("{project}/{}", merged.name),
+            merged
+                .entries
+                .iter()
+                .map(|(name, _)| name.clone())
+                .collect(),
+        );
     }
 
     let total: usize = merged
@@ -385,7 +398,7 @@ pub(crate) fn run(
 // --- discovery ---
 
 /// Directories never searched: packages, build output, caches.
-const EXCLUDED: &[&str] = &[
+pub(crate) const EXCLUDED: &[&str] = &[
     ".git",
     "node_modules",
     "vendor",

@@ -11,6 +11,7 @@ use serde_json::json;
 use smart_env_vault::{Access, MAX_VALUE_LEN, SecretError, SecretValue, VaultError};
 use zeroize::Zeroizing;
 
+use crate::audit::Trail;
 use crate::export::environment_proxied;
 use crate::keys::device_key;
 use crate::reserved::is_reserved;
@@ -28,10 +29,12 @@ pub(crate) fn edit(
     json: bool,
     env: Option<&EnvRef>,
     name: &str,
+    trail: &mut Trail,
     out: &mut dyn Write,
 ) -> Result<Exit, CliError> {
     let name = parse_name(name)?;
     let (mut vault, target) = target::resolve(ctx, env)?;
+    trail.begin("edit", Some(&target), vec![name.clone()]);
     if target.environment.access == Access::Proxied {
         return Err(environment_proxied(&target));
     }

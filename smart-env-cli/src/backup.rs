@@ -13,6 +13,7 @@ use smart_env_vault::{
     Role, SecretError, VariableDiff, Vault, VaultError,
 };
 
+use crate::audit::Trail;
 use crate::keys::{device_key, key_error, no_data_directory, not_set_up};
 use crate::lock::unlocked_line;
 use crate::setup::{self, NewKey, Source};
@@ -91,6 +92,7 @@ pub(crate) fn restore(
     json: bool,
     file: &Path,
     dry_run: bool,
+    trail: &mut Trail,
     out: &mut dyn Write,
 ) -> Result<Exit, CliError> {
     let (data, vault) = open_vault(ctx).map_err(|error| {
@@ -127,6 +129,8 @@ pub(crate) fn restore(
         return Ok(Exit::Success);
     }
 
+    trail.begin("restore", None, Vec::new());
+    trail.detail(file.display().to_string());
     let confirmed = interaction.confirm("replace the vault with a backup", || {
         ask_no(
             ctx,
@@ -159,9 +163,12 @@ pub(crate) fn recover(
     ctx: &mut Context<'_>,
     json: bool,
     file: &Path,
+    trail: &mut Trail,
     out: &mut dyn Write,
 ) -> Result<Exit, CliError> {
     let data = ctx.data.clone().ok_or_else(no_data_directory)?;
+    trail.begin("recover", None, Vec::new());
+    trail.detail(file.display().to_string());
     if data.vault_db().exists() {
         return Err(already_set_up(file));
     }

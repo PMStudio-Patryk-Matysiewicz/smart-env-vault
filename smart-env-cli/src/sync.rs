@@ -18,6 +18,7 @@ use smart_env_vault::{
 };
 use toml_edit::{DocumentMut, Item};
 
+use crate::audit::Trail;
 use crate::cli::ProviderArg;
 use crate::env_ref::is_valid_part;
 use crate::export::environment_proxied;
@@ -361,12 +362,16 @@ pub(crate) fn sync(
     json: bool,
     env: Option<&EnvRef>,
     options: Options,
+    trail: &mut Trail,
     out: &mut dyn Write,
 ) -> Result<Exit, CliError> {
     let provider = match options.provider {
         ProviderArg::Github => ctx.github,
     };
     let (vault, target) = target::resolve(ctx, env)?;
+    if !options.dry_run {
+        trail.begin("sync github", Some(&target), Vec::new());
+    }
     if target.environment.access == Access::Proxied {
         return Err(environment_proxied(&target));
     }
@@ -378,6 +383,7 @@ pub(crate) fn sync(
         .map_err(state_error)?;
     let destination = destination(ctx, &state, &target)?;
     let place = place(&destination);
+    trail.detail(place.clone());
     let failed = |error| provider_error(error, &place, None);
 
     let at_provider: BTreeSet<String> = provider
@@ -450,6 +456,14 @@ pub(crate) fn sync(
     }
 
     confirm(ctx, interaction, &target, &place, to_send, to_delete)?;
+    // Names as sent (GitHub keeps them in upper case).
+    trail.names(
+        variables
+            .iter()
+            .filter(|v| v.change.is_sent() || (options.prune && v.change == Change::Removed))
+            .filter_map(|v| VarName::parse(&v.name).ok())
+            .collect(),
+    );
 
     if to_send > 0 {
         let key = device_key(ctx)?;

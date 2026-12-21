@@ -15,6 +15,7 @@ use smart_env_vault::{
 };
 use zeroize::Zeroizing;
 
+use crate::audit::Trail;
 use crate::keys::device_key;
 use crate::reserved::is_reserved;
 use crate::target::{self, Target};
@@ -34,10 +35,12 @@ pub(crate) fn set(
     name: &str,
     stdin: bool,
     inject: Option<InjectArg>,
+    trail: &mut Trail,
     out: &mut dyn Write,
 ) -> Result<Exit, CliError> {
     let name = parse_name(name)?;
     let (mut vault, target) = target::resolve(ctx, env)?;
+    trail.begin("set", Some(&target), vec![name.clone()]);
     target::confirm_protected(ctx, interaction, &target)?;
     let key = device_key(ctx)?;
     let value = if stdin {
@@ -164,10 +167,12 @@ pub(crate) fn rm(
     json: bool,
     env: Option<&EnvRef>,
     name: &str,
+    trail: &mut Trail,
     out: &mut dyn Write,
 ) -> Result<Exit, CliError> {
     let name = parse_name(name)?;
     let (mut vault, target) = target::resolve(ctx, env)?;
+    trail.begin("rm", Some(&target), vec![name.clone()]);
     target::confirm_protected(ctx, interaction, &target)?;
     if !vault.remove(target.environment.id, &name)? {
         return Err(VaultError::SecretNotFound.into());
@@ -199,6 +204,9 @@ pub(crate) fn rm(
 
 /// `smart-env rename FROM TO`: only the label changes, value and version
 /// stay.
+// Crate-private; the context, the global flags, the audit trail and each
+// argument of the command.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn rename(
     ctx: &mut Context<'_>,
     interaction: Interaction,
@@ -206,6 +214,7 @@ pub(crate) fn rename(
     env: Option<&EnvRef>,
     from: &str,
     to: &str,
+    trail: &mut Trail,
     out: &mut dyn Write,
 ) -> Result<Exit, CliError> {
     let from = parse_name(from)?;
@@ -219,6 +228,7 @@ pub(crate) fn rename(
         .with_hint("Give a different new name: smart-env rename FROM TO"));
     }
     let (mut vault, target) = target::resolve(ctx, env)?;
+    trail.begin("rename", Some(&target), vec![from.clone(), to.clone()]);
     target::confirm_protected(ctx, interaction, &target)?;
     vault.rename(target.environment.id, &from, &to)?;
 
@@ -400,6 +410,9 @@ fn operation_text(operation: Operation) -> String {
 /// `smart-env undo NAME [--to VERSION]`: brings back a removed variable, or
 /// writes the previous value (or that of `--to`) as a new version. Needs the
 /// device key; never asks.
+// Crate-private; the context, the global flags, the audit trail and each
+// argument of the command.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn undo(
     ctx: &mut Context<'_>,
     interaction: Interaction,
@@ -407,10 +420,12 @@ pub(crate) fn undo(
     env: Option<&EnvRef>,
     name: &str,
     to: Option<u32>,
+    trail: &mut Trail,
     out: &mut dyn Write,
 ) -> Result<Exit, CliError> {
     let name = parse_name(name)?;
     let (mut vault, target) = target::resolve(ctx, env)?;
+    trail.begin("undo", Some(&target), vec![name.clone()]);
     target::confirm_protected(ctx, interaction, &target)?;
     let key = device_key(ctx)?;
     let env_id = target.environment.id;

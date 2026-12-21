@@ -10,6 +10,7 @@ use smart_env_vault::{
     EnvironmentId, SecretError, SecretMeta, StateStore, VarConsent, VarName, VaultError,
 };
 
+use crate::audit::Trail;
 use crate::keys::device_key;
 use crate::trust::state_error;
 use crate::{CliError, Context, EnvRef, Exit, target};
@@ -104,10 +105,12 @@ pub(crate) fn allow_var(
     json: bool,
     env: Option<&EnvRef>,
     name: &str,
+    trail: &mut Trail,
     out: &mut dyn Write,
 ) -> Result<Exit, CliError> {
     let name = reserved_name(name)?;
     let (vault, target) = target::resolve(ctx, env)?;
+    trail.begin("allow --var", Some(&target), vec![name.clone()]);
     let label = target.label();
     let env_id = target.environment.id;
     let meta = vault
@@ -192,10 +195,12 @@ pub(crate) fn deny_var(
     json: bool,
     env: Option<&EnvRef>,
     name: &str,
+    trail: &mut Trail,
     out: &mut dyn Write,
 ) -> Result<Exit, CliError> {
     let name = reserved_name(name)?;
     let (_, target) = target::resolve(ctx, env)?;
+    trail.begin("deny --var", Some(&target), vec![name.clone()]);
     let label = target.label();
     let data = ctx
         .data

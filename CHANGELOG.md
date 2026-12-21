@@ -8,6 +8,7 @@ All notable changes to `smart-env` are listed here, newest first. The format fol
 
 - `sync github`: send an environment's variables to GitHub Actions secrets (of a GitHub environment or of the whole repository), one way. Shows what changes by name and version and asks first; `--dry-run` only shows it, `--prune` deletes variables that were sent earlier and removed from the vault. The destination is `[sync.github]` in `smart-env.toml`, used only while the file is allowed (`smart-env allow`).
 - `status` shows environments with changes not sent since the last `sync`.
+- `rotate`: give an environment a new encryption key. Every value, removed ones and history included, is re-encrypted in one step; values, versions and history stay the same, and revoked keys lose access. `--dry-run` shows what changes without the device key.
 
 ## [0.1.2] - 2026-12-16
 

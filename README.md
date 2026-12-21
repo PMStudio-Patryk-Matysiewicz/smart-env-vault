@@ -156,6 +156,7 @@ Found files:
 | `status` | What is active in this shell, and why something is not |
 | `hook bash\|zsh\|fish` | Print the shell integration script |
 | `unlock` / `lock` | Machines without a keychain: unlock the key for a session (8 h) |
+| `rotate` | Give an environment a new encryption key: values and history re-encrypted, revoked keys lose access (`--dry-run` to preview) |
 | `backup create\|verify` / `restore` | Back up the vault to a file, check a backup, restore one |
 | `recover FILE` | New machine: restore access from a backup with your recovery key |
 | `doctor` | Check this machine (permissions, keys, recovery key, hook, project, plaintext) and print the command that fixes each problem |

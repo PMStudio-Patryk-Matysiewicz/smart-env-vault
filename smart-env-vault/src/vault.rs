@@ -650,13 +650,13 @@ impl Vault {
     /// values are dropped at once.
     pub(crate) fn verify_all(&self, key: &impl Unwrapper) -> Result<(), VaultError> {
         let versions = {
-            let mut statement = self.conn.prepare(
+            let mut statement = self.conn.prepare(&format!(
                 "SELECT d.environment_id, d.version
                    FROM environment_deks d
                    JOIN environments e ON e.id = d.environment_id
                    JOIN projects p ON p.id = e.project_id
-                  WHERE p.vault_id = ?1",
-            )?;
+                  WHERE p.vault_id = ?1 AND {DEK_IN_USE}"
+            ))?;
             statement
                 .query_map([self.id], |row| Ok((row.get(0)?, row.get(1)?)))?
                 .collect::<Result<Vec<(EnvironmentId, u32)>, _>>()?
@@ -1047,13 +1047,13 @@ impl Vault {
         .map_err(|error| unique_as(error, VaultError::RecipientKeyTaken))?;
 
         let deks = {
-            let mut statement = tx.prepare(
+            let mut statement = tx.prepare(&format!(
                 "SELECT d.environment_id, d.version
                    FROM environment_deks d
                    JOIN environments e ON e.id = d.environment_id
                    JOIN projects p ON p.id = e.project_id
-                  WHERE p.vault_id = ?1",
-            )?;
+                  WHERE p.vault_id = ?1 AND {DEK_IN_USE}"
+            ))?;
             statement
                 .query_map([self.id], |row| Ok((row.get(0)?, row.get(1)?)))?
                 .collect::<Result<Vec<(EnvironmentId, u32)>, _>>()?
@@ -1866,8 +1866,7 @@ impl Vault {
     /// # Errors
     /// [`VaultError::EnvironmentNotFound`] for an unknown environment.
     pub fn rotation_plan(&self, env: EnvironmentId) -> Result<Rotation, VaultError> {
-        let _ = env;
-        todo!("F08 4: rotation plan")
+        rotation_plan(&self.conn, self.id, env)
     }
 
     /// Rotates the DEK of an environment in one transaction (F08 4): a new
@@ -1887,8 +1886,124 @@ impl Vault {
         env: EnvironmentId,
         key: &impl Unwrapper,
     ) -> Result<Rotation, VaultError> {
-        let _ = (env, key);
-        todo!("F08 4: DEK rotation")
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let plan = rotation_plan(&tx, self.id, env)?;
+        if plan.recipients.is_empty() {
+            return Err(VaultError::NoRecipients);
+        }
+        let project = environment_project(&tx, env)?;
+
+        // Every DEK version a value uses, opened before the first write.
+        let mut deks = HashMap::new();
+        let used = {
+            let mut statement = tx.prepare(
+                "SELECT dek_version FROM secrets WHERE environment_id = ?1
+                 UNION
+                 SELECT v.dek_version FROM secret_versions v
+                   JOIN secrets s ON s.key_id = v.key_id
+                  WHERE s.environment_id = ?1",
+            )?;
+            statement
+                .query_map([env], |row| row.get(0))?
+                .collect::<Result<Vec<u32>, _>>()?
+        };
+        for version in used.into_iter().chain([plan.from]) {
+            if let Entry::Vacant(entry) = deks.entry(version) {
+                entry.insert(dek_at(&tx, env, version, key)?);
+            }
+        }
+
+        tx.execute(
+            "UPDATE environment_deks SET retired_at = CURRENT_TIMESTAMP
+              WHERE environment_id = ?1 AND retired_at IS NULL",
+            [env],
+        )?;
+        tx.execute(
+            "INSERT INTO environment_deks (environment_id, version) VALUES (?1, ?2)",
+            params![env, plan.to],
+        )?;
+        let dek = Dek::generate()?;
+        for recipient in &plan.recipients {
+            store_wrap(&tx, env, plan.to, &dek, recipient.id, &recipient.public_key)?;
+        }
+
+        let sealed = {
+            let mut statement = tx.prepare(
+                "SELECT 0, key_id, version, format_version, dek_version, nonce, ciphertext
+                   FROM secrets WHERE environment_id = ?1
+                 UNION ALL
+                 SELECT 1, v.key_id, v.version, v.format_version, v.dek_version, v.nonce,
+                        v.ciphertext
+                   FROM secret_versions v JOIN secrets s ON s.key_id = v.key_id
+                  WHERE s.environment_id = ?1",
+            )?;
+            statement
+                .query_map([env], |row| {
+                    Ok((
+                        row.get::<_, bool>(0)?,
+                        row.get::<_, KeyId>(1)?,
+                        row.get::<_, u32>(2)?,
+                        row.get::<_, u32>(3)?,
+                        row.get::<_, u32>(4)?,
+                        row.get::<_, Vec<u8>>(5)?,
+                        row.get::<_, Vec<u8>>(6)?,
+                    ))
+                })?
+                .collect::<Result<Vec<_>, _>>()?
+        };
+        for (history, key_id, version, format_version, dek_version, nonce, ciphertext) in sealed {
+            let old = EncryptedValue {
+                nonce: nonce.try_into().map_err(|_| SecretError::Decrypt)?,
+                ciphertext,
+            };
+            let aad = Aad {
+                format_version,
+                vault: self.id,
+                project,
+                environment: env,
+                key: key_id,
+                dek_version,
+                version,
+            };
+            let old_dek = deks.get(&dek_version).ok_or(SecretError::Decrypt)?;
+            let value = old_dek.decrypt(&old, &aad)?;
+            let aad = Aad {
+                format_version: FORMAT_VERSION,
+                dek_version: plan.to,
+                ..aad
+            };
+            let new = dek.encrypt(&value, &aad)?;
+            let sql = if history {
+                "UPDATE secret_versions SET format_version = ?3, dek_version = ?4, nonce = ?5,
+                        ciphertext = ?6
+                  WHERE key_id = ?1 AND version = ?2"
+            } else {
+                "UPDATE secrets SET format_version = ?3, dek_version = ?4, nonce = ?5,
+                        ciphertext = ?6
+                  WHERE key_id = ?1 AND version = ?2"
+            };
+            tx.execute(
+                sql,
+                params![
+                    key_id,
+                    version,
+                    FORMAT_VERSION,
+                    plan.to,
+                    &new.nonce[..],
+                    new.ciphertext
+                ],
+            )?;
+        }
+
+        tx.execute(
+            "DELETE FROM dek_wraps WHERE environment_id = ?1 AND dek_version <> ?2",
+            params![env, plan.to],
+        )?;
+        bump_revision(&tx, env)?;
+        tx.commit()?;
+        Ok(plan)
     }
 
     /// Writes many secrets in one transaction: all or nothing. A name that
@@ -1948,6 +2063,60 @@ struct Current {
     key_id: KeyId,
     version: u32,
     deleted: bool,
+}
+
+/// [`Vault::rotation_plan`] on any connection (also inside the rotation's
+/// transaction).
+fn rotation_plan(
+    conn: &Connection,
+    vault: VaultId,
+    env: EnvironmentId,
+) -> Result<Rotation, VaultError> {
+    let from: u32 = conn
+        .query_row(
+            "SELECT version FROM environment_deks
+              WHERE environment_id = ?1 AND retired_at IS NULL",
+            [env],
+            |row| row.get(0),
+        )
+        .optional()?
+        .ok_or(VaultError::EnvironmentNotFound)?;
+    let values: i64 = conn.query_row(
+        "SELECT (SELECT count(*) FROM secrets WHERE environment_id = ?1)
+              + (SELECT count(*) FROM secret_versions v JOIN secrets s ON s.key_id = v.key_id
+                  WHERE s.environment_id = ?1)",
+        [env],
+        |row| row.get(0),
+    )?;
+    let recipients = {
+        let mut statement = conn.prepare(&format!(
+            "SELECT {RECIPIENT_COLUMNS} FROM recipients r
+              WHERE r.vault_id = ?1 AND r.revoked_at IS NULL ORDER BY r.rowid"
+        ))?;
+        statement
+            .query_map([vault], recipient_from_row)?
+            .collect::<Result<Vec<_>, _>>()?
+    };
+    let cut_off = {
+        let mut statement = conn.prepare(&format!(
+            "SELECT {RECIPIENT_COLUMNS} FROM recipients r
+              WHERE r.revoked_at IS NOT NULL
+                AND EXISTS (SELECT 1 FROM dek_wraps w
+                             WHERE w.environment_id = ?1 AND w.recipient_id = r.id)
+              ORDER BY r.rowid"
+        ))?;
+        statement
+            .query_map([env], recipient_from_row)?
+            .collect::<Result<Vec<_>, _>>()?
+    };
+    Ok(Rotation {
+        environment: env,
+        from,
+        to: from + 1,
+        values: usize::try_from(values).map_err(|_| VaultError::UnsupportedSchema)?,
+        recipients,
+        cut_off,
+    })
 }
 
 /// Loads and unwraps the active DEK. Fails before any write for a wrong key
@@ -2045,6 +2214,11 @@ fn recipient_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Recipient> {
         revoked: row.get(4)?,
     })
 }
+
+/// A DEK version (`d`) still in use: it has envelopes. A rotation deletes
+/// the envelopes of the versions it retires, and nothing refers to those.
+const DEK_IN_USE: &str = "EXISTS (SELECT 1 FROM dek_wraps w
+                 WHERE w.environment_id = d.environment_id AND w.dek_version = d.version)";
 
 const RECIPIENT_COLUMNS: &str =
     "r.id, r.kind, r.label, r.public_key, r.revoked_at IS NOT NULL, r.account_id";

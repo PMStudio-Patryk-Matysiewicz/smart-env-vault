@@ -164,13 +164,21 @@ fn rotate_reports_revoked_recipient_as_cut_off() {
         vault.revoke_recipient(recovery.id).unwrap();
     }
 
+    let run = ok(m.run(&["rotate", "--env", "dev", "--dry-run"], None));
+    assert!(
+        run.stdout.contains("Will lose access: recovery"),
+        "{}",
+        run.stdout
+    );
+
     let run = ok(m.run(&["rotate", "--env", "dev", "--json"], None));
     let reply = json(&run.stdout);
     assert_eq!(reply["recipients"], json!(["laptop"]));
     assert_eq!(reply["cut_off"], json!(["recovery"]));
 
-    let run = ok(m.run(&["rotate", "--env", "dev"], None));
-    assert!(run.stdout.contains("recovery"), "{}", run.stdout);
+    // Its envelopes are gone: a second rotation has nobody to cut off.
+    let run = ok(m.run(&["rotate", "--env", "dev", "--json"], None));
+    assert_eq!(json(&run.stdout)["cut_off"], json!([]));
 }
 
 #[test]

@@ -239,6 +239,61 @@ pub struct SentSecret {
     pub version: u32,
 }
 
+/// How an audited operation ended (F08 3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AuditOutcome {
+    /// The operation was done.
+    Done,
+    /// A policy refused it (protected environment not confirmed, value not
+    /// revealed on a terminal, directory not allowed).
+    Refused,
+}
+
+/// One operation on this device, as the local audit log keeps it: never a
+/// value (F08 3, [[Plany/audyt - Plan wdrożenia]]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AuditEvent {
+    /// Command as typed, e.g. `set`, `environment rm`, `allow --var`.
+    pub command: String,
+    /// Project the operation was about, if any.
+    pub project: Option<ProjectId>,
+    /// Environment the operation was about, if any.
+    pub environment: Option<EnvironmentId>,
+    /// `<project>/<environment>` at the time of the operation.
+    pub target: Option<String>,
+    /// Variable names involved, in the order the command gave them.
+    pub names: Vec<VarName>,
+    /// Done or refused.
+    pub outcome: AuditOutcome,
+    /// Error code of a refusal.
+    pub reason: Option<String>,
+    /// Anything else worth knowing, without values (export format, sync
+    /// destination, directory).
+    pub detail: Option<String>,
+}
+
+/// A recorded [`AuditEvent`] with its time.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AuditEntry {
+    /// Order of recording.
+    pub id: i64,
+    /// `YYYY-MM-DD HH:MM:SS`, UTC (as `created_at` in history).
+    pub at: String,
+    /// What happened.
+    pub event: AuditEvent,
+}
+
+/// Which entries [`StateStore::audit`] returns.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AuditQuery {
+    /// Only entries about this environment.
+    pub environment: Option<EnvironmentId>,
+    /// Only entries at or after this time (seconds since the Unix epoch).
+    pub since: Option<i64>,
+    /// At most this many, the newest ones.
+    pub limit: Option<usize>,
+}
+
 /// What the user decided about loading a project directory in the shell
 /// hook (`smart-env allow` / `deny`), on this device.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -679,6 +734,28 @@ impl StateStore {
             ],
         )?;
         Ok(removed > 0)
+    }
+}
+
+impl StateStore {
+    /// Appends `event` to the local audit log, stamped with the current
+    /// time (schema 7).
+    ///
+    /// # Errors
+    /// Storage errors (e.g. a read-only state file).
+    pub fn record_audit(&self, event: &AuditEvent) -> Result<(), DataPathsError> {
+        let _ = event;
+        todo!("F08 3: audit table, schema 7")
+    }
+
+    /// Entries matching `query`, newest first.
+    ///
+    /// # Errors
+    /// Storage errors; [`DataPathsError::UnsupportedState`] for a damaged
+    /// entry.
+    pub fn audit(&self, query: &AuditQuery) -> Result<Vec<AuditEntry>, DataPathsError> {
+        let _ = query;
+        todo!("F08 3: audit query")
     }
 }
 

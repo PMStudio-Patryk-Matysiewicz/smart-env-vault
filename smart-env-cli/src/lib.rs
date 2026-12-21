@@ -5,6 +5,7 @@
 //! CLI is testable in-process.
 #![forbid(unsafe_code)]
 
+mod audit;
 mod backup;
 mod check;
 mod cli;
@@ -32,6 +33,7 @@ mod projects;
 mod reserved;
 mod rotate;
 mod run;
+mod scan;
 mod setup;
 mod shell;
 mod status;

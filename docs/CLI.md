@@ -41,6 +41,8 @@ Project secrets without .env files
 | [`smart-env export`](#smart-env-export) | Print the environment's variables with their values to stdout, for tools that read files (refuses a terminal without --reveal) |
 | [`smart-env sync`](#smart-env-sync) | Send the environment's variables to the secret store of a CI provider, one way: values are never read back. Shows what changes (names only) and asks first; the destination is [sync.github] in smart-env.toml |
 | [`smart-env rotate`](#smart-env-rotate) | Give an environment a new encryption key: every value, removed ones and history included, is re-encrypted, and revoked keys lose access. Values, versions and history stay the same |
+| [`smart-env audit`](#smart-env-audit) | What was done on this device: changes, revealed values, sends, consents and refusals, newest first (names only, never values) |
+| [`smart-env scan`](#smart-env-scan) | Find secrets in the repository: .env files, known key formats and exact values from the vault (reports file, line and name, never the value). Exits with 1 when something is found |
 | [`smart-env doctor`](#smart-env-doctor) | Find what does not work on this device and how to fix it (data, keys, shell hook, project, plaintext left behind) |
 | [`smart-env edit`](#smart-env-edit) | Edit a variable's value in your editor ($VISUAL / $EDITOR); the file stays in memory-backed storage and is removed afterwards |
 | [`smart-env copy`](#smart-env-copy) | Copy a variable's value to the clipboard; cleared after 30 seconds |
@@ -686,6 +688,49 @@ smart-env rotate [OPTIONS]
 smart-env rotate --env payments/dev --dry-run   # only show what changes
 smart-env rotate --env payments/dev
 smart-env rotate --env prod --yes               # protected: no confirmation
+```
+
+## `smart-env audit`
+
+What was done on this device: changes, revealed values, sends, consents and refusals, newest first (names only, never values)
+
+```
+smart-env audit [OPTIONS]
+```
+
+| Argument | Description |
+|---|---|
+| `--since <DURATION>` | Only entries from this period: 30m, 24h, 7d |
+| `--limit <N>` | At most this many entries, the newest (default: 50) |
+
+**Examples**
+
+```sh
+smart-env audit
+smart-env audit --env payments/prod --since 7d
+smart-env audit --since 24h --limit 200 --json
+```
+
+## `smart-env scan`
+
+Find secrets in the repository: .env files, known key formats and exact values from the vault (reports file, line and name, never the value). Exits with 1 when something is found
+
+```
+smart-env scan [OPTIONS]
+```
+
+| Argument | Description |
+|---|---|
+| `--staged` | Only the content staged for the next commit |
+| `--history` | Every commit of the repository instead of the work tree |
+
+**Examples**
+
+```sh
+smart-env scan                  # files of the work tree
+smart-env scan --staged         # what the next commit adds (pre-commit hook)
+smart-env scan --history        # every commit on every branch
+smart-env scan --env prod --json
 ```
 
 ## `smart-env doctor`

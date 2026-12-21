@@ -5,9 +5,9 @@ use clap::error::{ContextKind, ContextValue, ErrorKind};
 use clap::{Args, Parser, Subcommand, ValueEnum};
 
 use crate::{
-    CliError, Context, EnvRef, Exit, Interaction, Shell, backup, check, completions, copy, diff,
-    doctor, dump, edit, export, hook, import, init, lock, projects, reserved, rotate, run, setup,
-    status, sync, trust, use_env, variables,
+    CliError, Context, EnvRef, Exit, Interaction, Shell, audit, backup, check, completions, copy,
+    diff, doctor, dump, edit, export, hook, import, init, lock, projects, reserved, rotate, run,
+    scan, setup, status, sync, trust, use_env, variables,
 };
 
 /// `smart-env` command line.
@@ -477,6 +477,36 @@ pub enum Command {
         #[arg(long)]
         dry_run: bool,
     },
+    /// What was done on this device: changes, revealed values, sends,
+    /// consents and refusals, newest first (names only, never values).
+    #[command(after_help = "Examples:
+  smart-env audit
+  smart-env audit --env payments/prod --since 7d
+  smart-env audit --since 24h --limit 200 --json")]
+    Audit {
+        /// Only entries from this period: 30m, 24h, 7d.
+        #[arg(long, value_name = "DURATION")]
+        since: Option<String>,
+        /// At most this many entries, the newest (default: 50).
+        #[arg(long, value_name = "N", value_parser = clap::value_parser!(u32).range(1..))]
+        limit: Option<u32>,
+    },
+    /// Find secrets in the repository: .env files, known key formats and
+    /// exact values from the vault (reports file, line and name, never the
+    /// value). Exits with 1 when something is found.
+    #[command(after_help = "Examples:
+  smart-env scan                  # files of the work tree
+  smart-env scan --staged         # what the next commit adds (pre-commit hook)
+  smart-env scan --history        # every commit on every branch
+  smart-env scan --env prod --json")]
+    Scan {
+        /// Only the content staged for the next commit.
+        #[arg(long)]
+        staged: bool,
+        /// Every commit of the repository instead of the work tree.
+        #[arg(long)]
+        history: bool,
+    },
     /// Find what does not work on this device and how to fix it (data,
     /// keys, shell hook, project, plaintext left behind).
     #[command(after_help = "Examples:
@@ -605,6 +635,8 @@ impl Command {
             Self::Export { .. } => "export",
             Self::Sync { .. } => "sync",
             Self::Rotate { .. } => "rotate",
+            Self::Audit { .. } => "audit",
+            Self::Scan { .. } => "scan",
             Self::Doctor => "doctor",
             Self::Edit { .. } => "edit",
             Self::Copy { .. } => "copy",
@@ -778,6 +810,10 @@ fn dispatch(
             out,
         ),
         Command::Rotate { dry_run } => rotate::rotate(ctx, interaction, json, env, *dry_run, out),
+        Command::Audit { since, limit } => {
+            audit::audit(ctx, json, env, since.as_deref(), *limit, out)
+        }
+        Command::Scan { staged, history } => scan::scan(ctx, json, env, *staged, *history, out),
         Command::Doctor => doctor::doctor(ctx, json, out),
         Command::Edit { name } => edit::edit(ctx, interaction, json, env, name, out),
         Command::Copy { name } => copy::copy(ctx, interaction, json, env, name, out),

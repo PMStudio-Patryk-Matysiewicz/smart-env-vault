@@ -24,7 +24,8 @@ mod vault;
 
 pub use backup::{BACKUP_FORMAT, Backup, BackupSummary, EnvironmentDiff, Presence, VariableDiff};
 pub use data::{
-    DataPaths, DataPathsError, SentSecret, StateStore, SyncDestination, TrustDecision, VarConsent,
+    AuditEntry, AuditEvent, AuditOutcome, AuditQuery, DataPaths, DataPathsError, SentSecret,
+    StateStore, SyncDestination, TrustDecision, VarConsent,
 };
 pub use dek::{Dek, Unwrapper, WrappedDek};
 pub use device::{DeviceKey, PublicKey, SigningPublicKey};
